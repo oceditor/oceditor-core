@@ -1,0 +1,55 @@
+import { z } from 'zod'
+import { AuditFields, SettingsSchema, idSchema } from './common'
+import { AssetMetaSchema } from './asset'
+import { CharacterSchema, WorldEntrySchema } from './entities'
+import { RelationSchema } from './relation'
+import { TimelineEventSchema } from './timeline'
+import { MapSchema } from './map'
+import { DocumentSchema } from './document'
+
+export const EntitiesSchema = z.object({
+  characters: z.array(CharacterSchema),
+  worldEntries: z.array(WorldEntrySchema),
+  relations: z.array(RelationSchema),
+  events: z.array(TimelineEventSchema),
+  maps: z.array(MapSchema),
+  documents: z.array(DocumentSchema)
+})
+export type Entities = z.infer<typeof EntitiesSchema>
+
+export const ProjectSchema = z.object({
+  formatVersion: z.literal(1),
+  id: idSchema,
+  name: z.string().min(1),
+  description: z.string(),
+  coverAssetId: idSchema.optional(),
+  settings: SettingsSchema,
+  entities: EntitiesSchema,
+  assetIndex: z.array(AssetMetaSchema),
+  deletedAt: z.string().optional(),
+  ...AuditFields
+})
+export type Project = z.infer<typeof ProjectSchema>
+
+export const ProjectMetaSchema = z.object({
+  id: idSchema,
+  name: z.string().min(1),
+  description: z.string(),
+  coverAssetId: idSchema.optional(),
+  formatVersion: z.literal(1),
+  revision: z.number().int().nonnegative(),
+  createdAt: z.string(),
+  updatedAt: z.string(),
+  entityCount: z.number().int().nonnegative(),
+  deletedAt: z.string().optional()
+})
+export type ProjectMeta = z.infer<typeof ProjectMetaSchema>
+
+export const ENTITY_KIND_TO_COLLECTION = {
+  character: 'characters',
+  worldEntry: 'worldEntries',
+  relation: 'relations',
+  event: 'events',
+  map: 'maps',
+  document: 'documents'
+} as const
