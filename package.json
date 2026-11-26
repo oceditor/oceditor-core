@@ -1,6 +1,6 @@
 {
   "name": "@oceditor/core",
-  "version": "0.1.0",
+  "version": "0.2.0",
   "private": true,
   "type": "module",
   "exports": {
@@ -21,7 +21,7 @@
     "spec": "node scripts/generate-json-schema.mjs"
   },
   "dependencies": {
-    "fflate": "^0.8.2",
+    "fflate": "^0.8.3",
     "minisearch": "^7.1.2",
     "zod": "^3.24.1"
   },
