@@ -39,7 +39,10 @@ interface WasmInstanceLike {
 }
 
 interface WasmApi {
-  instantiate(bytes: Uint8Array, imports: Record<string, unknown>): Promise<WasmInstanceLike>
+  instantiate(
+    bytes: Uint8Array,
+    imports: Record<string, unknown>
+  ): Promise<WasmInstanceLike | { instance: WasmInstanceLike }>
 }
 
 const wasm = (globalThis as unknown as { WebAssembly: WasmApi }).WebAssembly
@@ -78,7 +81,9 @@ export class WasmModHost {
     const bytes = source instanceof Uint8Array ? source : new Uint8Array(source)
     const ref: { host: WasmModHost | null } = { host: null }
     const imports = WasmModHost.buildImports(ref, options)
-    const instance = await wasm.instantiate(bytes, imports)
+    const instantiated = await wasm.instantiate(bytes, imports)
+    // 浏览器对 bufferSource 返回 Instance；Node 返回 { module, instance }，两种都要支持。
+    const instance = 'instance' in instantiated ? instantiated.instance : instantiated
     const host = new WasmModHost(instance, options)
     ref.host = host
     host.assertExports()

@@ -1,5 +1,6 @@
 export { IndexedDbStore } from './IndexedDbStore'
 export { DraftStore } from './DraftStore'
+export { BrowserModStorage } from './ModStorage'
 export {
   openWorkspaceDatabase,
   WORKSPACE_DB_NAME,

@@ -3,11 +3,21 @@ import {
   CAPABILITY_BITS,
   CAPABILITY_DOMAINS,
   DENIED_APIS,
+  MOD_ABI_LIMITS,
+  MOD_EVENT_KINDS,
   THEME_TOKENS
 } from '../protocol/v2/generated/modAbi'
 import type { CapabilityName } from './manifest'
 
-export { API_IDS, CAPABILITY_BITS, CAPABILITY_DOMAINS, DENIED_APIS, THEME_TOKENS }
+export {
+  API_IDS,
+  CAPABILITY_BITS,
+  CAPABILITY_DOMAINS,
+  DENIED_APIS,
+  MOD_ABI_LIMITS,
+  MOD_EVENT_KINDS,
+  THEME_TOKENS
+}
 
 /** apiId 的高 8 位是能力域；域 = 能力位下标 + 1。 */
 export function domainOf(apiId: number): number {
