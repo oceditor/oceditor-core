@@ -248,7 +248,18 @@ export const FIELD_IDS: Record<string, number> = {
   "authSalt": 264,
   "authIterations": 265,
   "authDigest": 266,
-  "authRequired": 267
+  "authRequired": 267,
+  "authMethod": 268,
+  "authUser": 269,
+  "authKey": 270,
+  "userSalt": 271,
+  "sessionToken": 272,
+  "sessionExpiresAt": 273,
+  "authMethods": 274,
+  "deviceId": 275,
+  "deviceName": 276,
+  "authCode": 277,
+  "authPassword": 278
 }
 export const FIELD_NAMES: Record<number, string> = {
   1: "id",
@@ -494,5 +505,16 @@ export const FIELD_NAMES: Record<number, string> = {
   264: "authSalt",
   265: "authIterations",
   266: "authDigest",
-  267: "authRequired"
+  267: "authRequired",
+  268: "authMethod",
+  269: "authUser",
+  270: "authKey",
+  271: "userSalt",
+  272: "sessionToken",
+  273: "sessionExpiresAt",
+  274: "authMethods",
+  275: "deviceId",
+  276: "deviceName",
+  277: "authCode",
+  278: "authPassword"
 }

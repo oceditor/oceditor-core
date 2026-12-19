@@ -90,7 +90,7 @@ export const CLOSE_CODES = {
   SERVER_SHUTDOWN: 4409
 } as const
 
-export type OpName = "projects.list" | "projects.create" | "projects.get" | "projects.rename" | "projects.delete" | "projects.restore" | "settings.update" | "commit.create" | "history.list" | "history.get" | "branches.list" | "branches.create" | "branches.update" | "branches.delete" | "branches.switch" | "searchCache.read" | "searchCache.write" | "backups.list" | "backups.create" | "backups.delete" | "backups.restore" | "snapshots.list" | "snapshots.create" | "snapshots.get" | "snapshots.restore" | "assets.upload" | "assets.download" | "assets.delete" | "export.download" | "import.upload" | "maintenance.report" | "maintenance.repair" | "auth.proof"
+export type OpName = "projects.list" | "projects.create" | "projects.get" | "projects.rename" | "projects.delete" | "projects.restore" | "settings.update" | "commit.create" | "history.list" | "history.get" | "branches.list" | "branches.create" | "branches.update" | "branches.delete" | "branches.switch" | "searchCache.read" | "searchCache.write" | "backups.list" | "backups.create" | "backups.delete" | "backups.restore" | "snapshots.list" | "snapshots.create" | "snapshots.get" | "snapshots.restore" | "assets.upload" | "assets.download" | "assets.delete" | "export.download" | "import.upload" | "maintenance.report" | "maintenance.repair" | "auth.login" | "auth.logout" | "auth.whoami" | "auth.bootstrap"
 export const OP_IDS: Record<OpName, number> = {
   "projects.list": 1,
   "projects.create": 2,
@@ -124,7 +124,10 @@ export const OP_IDS: Record<OpName, number> = {
   "import.upload": 30,
   "maintenance.report": 31,
   "maintenance.repair": 32,
-  "auth.proof": 33
+  "auth.login": 33,
+  "auth.logout": 34,
+  "auth.whoami": 35,
+  "auth.bootstrap": 36
 }
 export const OP_NAMES: Record<number, OpName> = {
   1: "projects.list",
@@ -159,7 +162,10 @@ export const OP_NAMES: Record<number, OpName> = {
   30: "import.upload",
   31: "maintenance.report",
   32: "maintenance.repair",
-  33: "auth.proof"
+  33: "auth.login",
+  34: "auth.logout",
+  35: "auth.whoami",
+  36: "auth.bootstrap"
 }
 export const OP_FORMS: Partial<Record<OpName, 'upload' | 'download'>> = {
   "assets.upload": "upload",
@@ -173,7 +179,7 @@ export const MOD_OP_FLAG = 2147483648
 export const MOD_LOCAL_MASK = 65535
 export const MOD_INDEX_SHIFT = 16
 
-export type ErrorCode = "unauthorized" | "invalid_frame" | "unknown_op" | "invalid_request" | "invalid_kind" | "invalid_entity" | "invalid_delete" | "invalid_settings" | "invalid_project" | "invalid_commit_meta" | "project_exists" | "confirm_required" | "not_found" | "invalid_branch" | "invalid_search_cache" | "restore_failed" | "invalid_format" | "unsupported_media_type" | "asset_too_large" | "invalid_upload" | "payload_too_large" | "revision_conflict" | "asset_in_use" | "invalid_package" | "internal_error"
+export type ErrorCode = "unauthorized" | "invalid_frame" | "unknown_op" | "invalid_request" | "invalid_kind" | "invalid_entity" | "invalid_delete" | "invalid_settings" | "invalid_project" | "invalid_commit_meta" | "project_exists" | "confirm_required" | "not_found" | "invalid_branch" | "invalid_search_cache" | "restore_failed" | "invalid_format" | "unsupported_media_type" | "asset_too_large" | "invalid_upload" | "payload_too_large" | "revision_conflict" | "asset_in_use" | "invalid_package" | "internal_error" | "forbidden" | "session_expired" | "invite_invalid" | "role_invalid" | "rate_limited" | "device_revoked"
 export const ERROR_IDS: Record<ErrorCode, number> = {
   "unauthorized": 1,
   "invalid_frame": 2,
@@ -199,7 +205,13 @@ export const ERROR_IDS: Record<ErrorCode, number> = {
   "revision_conflict": 22,
   "asset_in_use": 23,
   "invalid_package": 24,
-  "internal_error": 25
+  "internal_error": 25,
+  "forbidden": 26,
+  "session_expired": 27,
+  "invite_invalid": 28,
+  "role_invalid": 29,
+  "rate_limited": 30,
+  "device_revoked": 31
 }
 export const ERROR_NAMES: Record<number, ErrorCode> = {
   1: "unauthorized",
@@ -226,7 +238,13 @@ export const ERROR_NAMES: Record<number, ErrorCode> = {
   22: "revision_conflict",
   23: "asset_in_use",
   24: "invalid_package",
-  25: "internal_error"
+  25: "internal_error",
+  26: "forbidden",
+  27: "session_expired",
+  28: "invite_invalid",
+  29: "role_invalid",
+  30: "rate_limited",
+  31: "device_revoked"
 }
 export const ERROR_MESSAGES: Record<ErrorCode, string> = {
   "unauthorized": "认证失败",
@@ -253,6 +271,12 @@ export const ERROR_MESSAGES: Record<ErrorCode, string> = {
   "revision_conflict": "版本冲突：数据已被其他窗口修改",
   "asset_in_use": "资产仍被引用，无法删除",
   "invalid_package": "工程包非法",
-  "internal_error": "服务器内部错误"
+  "internal_error": "服务器内部错误",
+  "forbidden": "权限不足",
+  "session_expired": "会话已过期或被吊销",
+  "invite_invalid": "邀请码无效或已过期",
+  "role_invalid": "角色值非法",
+  "rate_limited": "尝试过于频繁，请稍后再试",
+  "device_revoked": "设备已被吊销"
 }
 export const MOD_ERROR_BASE = 32768
