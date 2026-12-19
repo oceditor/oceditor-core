@@ -90,7 +90,7 @@ export const CLOSE_CODES = {
   SERVER_SHUTDOWN: 4409
 } as const
 
-export type OpName = "projects.list" | "projects.create" | "projects.get" | "projects.rename" | "projects.delete" | "projects.restore" | "settings.update" | "commit.create" | "history.list" | "history.get" | "branches.list" | "branches.create" | "branches.update" | "branches.delete" | "branches.switch" | "searchCache.read" | "searchCache.write" | "backups.list" | "backups.create" | "backups.delete" | "backups.restore" | "snapshots.list" | "snapshots.create" | "snapshots.get" | "snapshots.restore" | "assets.upload" | "assets.download" | "assets.delete" | "export.download" | "import.upload" | "maintenance.report" | "maintenance.repair"
+export type OpName = "projects.list" | "projects.create" | "projects.get" | "projects.rename" | "projects.delete" | "projects.restore" | "settings.update" | "commit.create" | "history.list" | "history.get" | "branches.list" | "branches.create" | "branches.update" | "branches.delete" | "branches.switch" | "searchCache.read" | "searchCache.write" | "backups.list" | "backups.create" | "backups.delete" | "backups.restore" | "snapshots.list" | "snapshots.create" | "snapshots.get" | "snapshots.restore" | "assets.upload" | "assets.download" | "assets.delete" | "export.download" | "import.upload" | "maintenance.report" | "maintenance.repair" | "auth.proof"
 export const OP_IDS: Record<OpName, number> = {
   "projects.list": 1,
   "projects.create": 2,
@@ -123,7 +123,8 @@ export const OP_IDS: Record<OpName, number> = {
   "export.download": 29,
   "import.upload": 30,
   "maintenance.report": 31,
-  "maintenance.repair": 32
+  "maintenance.repair": 32,
+  "auth.proof": 33
 }
 export const OP_NAMES: Record<number, OpName> = {
   1: "projects.list",
@@ -157,7 +158,8 @@ export const OP_NAMES: Record<number, OpName> = {
   29: "export.download",
   30: "import.upload",
   31: "maintenance.report",
-  32: "maintenance.repair"
+  32: "maintenance.repair",
+  33: "auth.proof"
 }
 export const OP_FORMS: Partial<Record<OpName, 'upload' | 'download'>> = {
   "assets.upload": "upload",

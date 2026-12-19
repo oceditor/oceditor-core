@@ -241,7 +241,14 @@ export const FIELD_IDS: Record<string, number> = {
   "placement": 257,
   "view": 258,
   "type": 259,
-  "source2": 260
+  "source2": 260,
+  "auth": 261,
+  "authMode": 262,
+  "authProof": 263,
+  "authSalt": 264,
+  "authIterations": 265,
+  "authDigest": 266,
+  "authRequired": 267
 }
 export const FIELD_NAMES: Record<number, string> = {
   1: "id",
@@ -480,5 +487,12 @@ export const FIELD_NAMES: Record<number, string> = {
   257: "placement",
   258: "view",
   259: "type",
-  260: "source2"
+  260: "source2",
+  261: "auth",
+  262: "authMode",
+  263: "authProof",
+  264: "authSalt",
+  265: "authIterations",
+  266: "authDigest",
+  267: "authRequired"
 }
