@@ -39,7 +39,7 @@ feat(mod): 支持模组签名校验与安装流程
 
 ## 4. 明确禁止
 
-- 禁止 `git push` 及任何推送形式（含 `-u`、`--force`）：本仓库不配置远端，也不允许推送
+- 推送仅在用户明确要求时执行：只允许 `git push origin main`，禁止 `--force`，禁止推送到其他远端
 - 禁止 `--no-verify` / `-n`，不得绕过 hook
 - 禁止 `git reset --hard`、`git checkout -- .`、`git clean -fd`、`git stash drop` 等丢弃他人改动的命令
 - 禁止 `git commit --amend` 修改历史提交
@@ -49,19 +49,18 @@ feat(mod): 支持模组签名校验与安装流程
 ## 5. 提交后
 
 - 报告：commit hash、提交信息、涉及文件清单
-- 不推送、不打 tag、不改远端配置
+- 默认不推送、不打 tag、不改远端配置；用户明确要求推送时推送到 `origin` 的 `main` 并报告结果
 
 ## 6. 本仓库现状需注意
 
-- 本仓库**没有提交 `.gitignore`**；`node_modules/`、`dist/` 等目前只写在 `.git/info/exclude`（仅本地生效，不随仓库分发）。
-- 因此构建后提交前必须确认暂存区里没有产物：`git status` 看着干净不代表产物已被仓库级规则忽略。
-- 如需新增 `.gitignore`，在提交信息里说明，只加必要条目，不要顺手重构忽略规则。
+- 仓库已提交 `.gitignore`，覆盖 `node_modules/`、`dist/`、`coverage/`、`bin/`、`obj/` 等产物；构建后提交前仍须确认暂存区里没有产物。
+- `protocol/`（IDL、规范、向量、codegen）与 `shared/`（C# `OcEditor.Protocol`、`OcEditor.ModHost`）已在本仓库内，协议相关改动应同时更新 IDL、生成物与向量，并让 `pnpm codegen:check` 与 `pnpm test` 通过。
 
 ## 7. 同一工作树只允许一个会话改动
 
 - 同一仓库同一时间只允许一个会话改动；需要并行改动时，用 `git worktree` 给每个任务分配独立工作目录。
 - 禁止多个 agent 共用同一工作树同时修改同一批文件；并行任务必须先拆到各自的 worktree。
-- worktree 中的改动同样按本规则提交，结束后自行移除该工作目录，不推送、不改远端。
+- worktree 中的改动同样按本规则提交，结束后自行移除该工作目录，默认不推送、不改远端。
 
 ## 本仓库常用 scope
 
