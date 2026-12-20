@@ -1,0 +1,15 @@
+node_modules/
+.pnpm-store/
+dist/
+dist-*/
+release/
+stage/
+coverage/
+.vite/
+*.log
+*.timestamp-*.mjs
+*.tsbuildinfo
+.DS_Store
+bin/
+obj/
+.vs/
