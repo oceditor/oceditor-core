@@ -55,7 +55,28 @@ export const REPO_OPS = [
   'export.download',
   'import.upload',
   'maintenance.report',
-  'maintenance.repair'
+  'maintenance.repair',
+  'admin.status',
+  'admin.users.list',
+  'admin.users.create',
+  'admin.users.update',
+  'admin.users.delete',
+  'admin.users.setPassword',
+  'admin.roles.list',
+  'admin.roles.create',
+  'admin.roles.update',
+  'admin.roles.delete',
+  'admin.permissions.list',
+  'admin.permissions.create',
+  'admin.permissions.update',
+  'admin.permissions.delete',
+  'admin.sessions.list',
+  'admin.sessions.revoke',
+  'admin.devices.list',
+  'admin.devices.revoke',
+  'admin.invites.list',
+  'admin.invites.create',
+  'admin.invites.revoke'
 ] as const
 
 export type OpName = (typeof REPO_OPS)[number]
@@ -189,6 +210,27 @@ export interface OpPayloadMap {
   'import.upload': { projectId: string; overwrite: boolean; size: number }
   'maintenance.report': { projectId?: string }
   'maintenance.repair': { projectId: string; safeOnly?: boolean }
+  'admin.status': Record<string, never>
+  'admin.users.list': Record<string, never>
+  'admin.users.create': { name: string; displayName?: string; password?: string; role: string }
+  'admin.users.update': { id: string; displayName?: string; role?: string; disabled?: boolean }
+  'admin.users.delete': { id: string }
+  'admin.users.setPassword': { id: string; newPassword: string }
+  'admin.roles.list': Record<string, never>
+  'admin.roles.create': { key: string; name: string; description?: string; permissions: string[] }
+  'admin.roles.update': { key: string; name?: string; description?: string; permissions?: string[] }
+  'admin.roles.delete': { key: string }
+  'admin.permissions.list': Record<string, never>
+  'admin.permissions.create': { code: string; name: string; description?: string; group?: string }
+  'admin.permissions.update': { code: string; name?: string; description?: string; group?: string }
+  'admin.permissions.delete': { code: string }
+  'admin.sessions.list': Record<string, never>
+  'admin.sessions.revoke': { id: string }
+  'admin.devices.list': Record<string, never>
+  'admin.devices.revoke': { id: string }
+  'admin.invites.list': Record<string, never>
+  'admin.invites.create': { role: string; ttlHours?: number }
+  'admin.invites.revoke': { id: string }
 }
 
 export interface OpResultMap {
@@ -224,6 +266,27 @@ export interface OpResultMap {
   'import.upload': ProjectMeta
   'maintenance.report': MaintenanceReportResult
   'maintenance.repair': MaintenanceRepairResult
+  'admin.status': Record<string, unknown>
+  'admin.users.list': { users: Array<Record<string, unknown>> }
+  'admin.users.create': Record<string, unknown>
+  'admin.users.update': Record<string, unknown>
+  'admin.users.delete': null
+  'admin.users.setPassword': null
+  'admin.roles.list': { roles: Array<Record<string, unknown>> }
+  'admin.roles.create': Record<string, unknown>
+  'admin.roles.update': Record<string, unknown>
+  'admin.roles.delete': null
+  'admin.permissions.list': { catalog: Array<Record<string, unknown>> }
+  'admin.permissions.create': Record<string, unknown>
+  'admin.permissions.update': Record<string, unknown>
+  'admin.permissions.delete': null
+  'admin.sessions.list': { sessions: Array<Record<string, unknown>> }
+  'admin.sessions.revoke': null
+  'admin.devices.list': { devices: Array<Record<string, unknown>> }
+  'admin.devices.revoke': null
+  'admin.invites.list': { invites: Array<Record<string, unknown>> }
+  'admin.invites.create': { invite: Record<string, unknown>; token: string }
+  'admin.invites.revoke': null
 }
 
 export type RequestOpName = Exclude<OpName, BinaryOpName | UploadOpName>

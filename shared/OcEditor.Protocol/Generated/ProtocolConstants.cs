@@ -115,6 +115,27 @@ public static class ProtocolConstants
         public const uint AuthLogout = 34;
         public const uint AuthWhoami = 35;
         public const uint AuthBootstrap = 36;
+        public const uint AdminStatus = 37;
+        public const uint AdminUsersList = 38;
+        public const uint AdminUsersCreate = 39;
+        public const uint AdminUsersUpdate = 40;
+        public const uint AdminUsersDelete = 41;
+        public const uint AdminUsersSetPassword = 42;
+        public const uint AdminRolesList = 43;
+        public const uint AdminRolesCreate = 44;
+        public const uint AdminRolesUpdate = 45;
+        public const uint AdminRolesDelete = 46;
+        public const uint AdminPermissionsList = 47;
+        public const uint AdminPermissionsCreate = 48;
+        public const uint AdminPermissionsUpdate = 49;
+        public const uint AdminPermissionsDelete = 50;
+        public const uint AdminSessionsList = 51;
+        public const uint AdminSessionsRevoke = 52;
+        public const uint AdminDevicesList = 53;
+        public const uint AdminDevicesRevoke = 54;
+        public const uint AdminInvitesList = 55;
+        public const uint AdminInvitesCreate = 56;
+        public const uint AdminInvitesRevoke = 57;
     }
 
     public static class ErrorIds
@@ -189,7 +210,28 @@ public static class ProtocolConstants
         [33] = "auth.login",
         [34] = "auth.logout",
         [35] = "auth.whoami",
-        [36] = "auth.bootstrap"
+        [36] = "auth.bootstrap",
+        [37] = "admin.status",
+        [38] = "admin.users.list",
+        [39] = "admin.users.create",
+        [40] = "admin.users.update",
+        [41] = "admin.users.delete",
+        [42] = "admin.users.setPassword",
+        [43] = "admin.roles.list",
+        [44] = "admin.roles.create",
+        [45] = "admin.roles.update",
+        [46] = "admin.roles.delete",
+        [47] = "admin.permissions.list",
+        [48] = "admin.permissions.create",
+        [49] = "admin.permissions.update",
+        [50] = "admin.permissions.delete",
+        [51] = "admin.sessions.list",
+        [52] = "admin.sessions.revoke",
+        [53] = "admin.devices.list",
+        [54] = "admin.devices.revoke",
+        [55] = "admin.invites.list",
+        [56] = "admin.invites.create",
+        [57] = "admin.invites.revoke"
     };
 
     public static readonly IReadOnlyDictionary<ushort, string> ErrorNames = new Dictionary<ushort, string>
@@ -275,7 +317,14 @@ public static class ProtocolConstants
         24,
         27,
         29,
-        31
+        31,
+        37,
+        38,
+        43,
+        47,
+        51,
+        53,
+        55
     };
 
     public static readonly IReadOnlySet<uint> IdempotentOps = new HashSet<uint>
@@ -291,6 +340,13 @@ public static class ProtocolConstants
         24,
         27,
         29,
-        31
+        31,
+        37,
+        38,
+        43,
+        47,
+        51,
+        53,
+        55
     };
 }

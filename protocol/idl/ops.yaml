@@ -48,6 +48,28 @@ ops:
   auth.whoami: 35
   # 首启引导：用一次性引导码创建首个管理员（仅本机回环可用）
   auth.bootstrap: 36
+  # 管理员：服务器状态、用户、角色（权限字符）、权限标识、会话/设备、邀请码
+  admin.status: 37
+  admin.users.list: 38
+  admin.users.create: 39
+  admin.users.update: 40
+  admin.users.delete: 41
+  admin.users.setPassword: 42
+  admin.roles.list: 43
+  admin.roles.create: 44
+  admin.roles.update: 45
+  admin.roles.delete: 46
+  admin.permissions.list: 47
+  admin.permissions.create: 48
+  admin.permissions.update: 49
+  admin.permissions.delete: 50
+  admin.sessions.list: 51
+  admin.sessions.revoke: 52
+  admin.devices.list: 53
+  admin.devices.revoke: 54
+  admin.invites.list: 55
+  admin.invites.create: 56
+  admin.invites.revoke: 57
 
 # 传输形态：request=一问一答；upload=REQ 开始 + STREAM 上行；download=REQ 开始 + STREAM 下行
 forms:
@@ -70,6 +92,13 @@ readOnly:
   - assets.download
   - export.download
   - maintenance.report
+  - admin.status
+  - admin.users.list
+  - admin.roles.list
+  - admin.permissions.list
+  - admin.sessions.list
+  - admin.devices.list
+  - admin.invites.list
 
 # 幂等标注：网络重试安全（flagsB.IDEMPOTENT）
 idempotent:
@@ -85,3 +114,10 @@ idempotent:
   - assets.download
   - export.download
   - maintenance.report
+  - admin.status
+  - admin.users.list
+  - admin.roles.list
+  - admin.permissions.list
+  - admin.sessions.list
+  - admin.devices.list
+  - admin.invites.list

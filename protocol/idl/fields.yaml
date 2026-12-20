@@ -283,3 +283,26 @@ fields:
   deviceName: 276
   authCode: 277
   authPassword: 278
+  # --- 管理员与权限 (279-300) ---
+  username: 279
+  displayName: 280
+  permissions: 281
+  key: 282
+  group: 283
+  builtin: 284
+  disabled: 285
+  passwordSet: 286
+  lastUsedAt: 287
+  expiresAt: 288
+  revokedAt: 289
+  userId: 290
+  users: 291
+  roles: 292
+  sessions: 293
+  devices: 294
+  invites: 295
+  catalog: 296
+  newPassword: 297
+  ttlHours: 298
+  active: 299
+  userCount: 300

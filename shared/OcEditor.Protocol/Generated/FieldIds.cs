@@ -263,6 +263,28 @@ public static class FieldIds
     public const int DeviceName = 276;
     public const int AuthCode = 277;
     public const int AuthPassword = 278;
+    public const int Username = 279;
+    public const int DisplayName = 280;
+    public const int Permissions = 281;
+    public const int Key = 282;
+    public const int Group = 283;
+    public const int Builtin = 284;
+    public const int Disabled = 285;
+    public const int PasswordSet = 286;
+    public const int LastUsedAt = 287;
+    public const int ExpiresAt = 288;
+    public const int RevokedAt = 289;
+    public const int UserId = 290;
+    public const int Users = 291;
+    public const int Roles = 292;
+    public const int Sessions = 293;
+    public const int Devices = 294;
+    public const int Invites = 295;
+    public const int Catalog = 296;
+    public const int NewPassword = 297;
+    public const int TtlHours = 298;
+    public const int Active = 299;
+    public const int UserCount = 300;
 
     public static readonly IReadOnlyDictionary<int, string> Names = new Dictionary<int, string>
     {
@@ -520,7 +542,29 @@ public static class FieldIds
         [275] = "deviceId",
         [276] = "deviceName",
         [277] = "authCode",
-        [278] = "authPassword"
+        [278] = "authPassword",
+        [279] = "username",
+        [280] = "displayName",
+        [281] = "permissions",
+        [282] = "key",
+        [283] = "group",
+        [284] = "builtin",
+        [285] = "disabled",
+        [286] = "passwordSet",
+        [287] = "lastUsedAt",
+        [288] = "expiresAt",
+        [289] = "revokedAt",
+        [290] = "userId",
+        [291] = "users",
+        [292] = "roles",
+        [293] = "sessions",
+        [294] = "devices",
+        [295] = "invites",
+        [296] = "catalog",
+        [297] = "newPassword",
+        [298] = "ttlHours",
+        [299] = "active",
+        [300] = "userCount"
     };
 
     public static readonly IReadOnlyDictionary<string, int> Ids = new Dictionary<string, int>
@@ -779,6 +823,28 @@ public static class FieldIds
         ["deviceId"] = 275,
         ["deviceName"] = 276,
         ["authCode"] = 277,
-        ["authPassword"] = 278
+        ["authPassword"] = 278,
+        ["username"] = 279,
+        ["displayName"] = 280,
+        ["permissions"] = 281,
+        ["key"] = 282,
+        ["group"] = 283,
+        ["builtin"] = 284,
+        ["disabled"] = 285,
+        ["passwordSet"] = 286,
+        ["lastUsedAt"] = 287,
+        ["expiresAt"] = 288,
+        ["revokedAt"] = 289,
+        ["userId"] = 290,
+        ["users"] = 291,
+        ["roles"] = 292,
+        ["sessions"] = 293,
+        ["devices"] = 294,
+        ["invites"] = 295,
+        ["catalog"] = 296,
+        ["newPassword"] = 297,
+        ["ttlHours"] = 298,
+        ["active"] = 299,
+        ["userCount"] = 300
     };
 }

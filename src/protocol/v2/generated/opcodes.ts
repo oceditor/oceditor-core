@@ -90,7 +90,7 @@ export const CLOSE_CODES = {
   SERVER_SHUTDOWN: 4409
 } as const
 
-export type OpName = "projects.list" | "projects.create" | "projects.get" | "projects.rename" | "projects.delete" | "projects.restore" | "settings.update" | "commit.create" | "history.list" | "history.get" | "branches.list" | "branches.create" | "branches.update" | "branches.delete" | "branches.switch" | "searchCache.read" | "searchCache.write" | "backups.list" | "backups.create" | "backups.delete" | "backups.restore" | "snapshots.list" | "snapshots.create" | "snapshots.get" | "snapshots.restore" | "assets.upload" | "assets.download" | "assets.delete" | "export.download" | "import.upload" | "maintenance.report" | "maintenance.repair" | "auth.login" | "auth.logout" | "auth.whoami" | "auth.bootstrap"
+export type OpName = "projects.list" | "projects.create" | "projects.get" | "projects.rename" | "projects.delete" | "projects.restore" | "settings.update" | "commit.create" | "history.list" | "history.get" | "branches.list" | "branches.create" | "branches.update" | "branches.delete" | "branches.switch" | "searchCache.read" | "searchCache.write" | "backups.list" | "backups.create" | "backups.delete" | "backups.restore" | "snapshots.list" | "snapshots.create" | "snapshots.get" | "snapshots.restore" | "assets.upload" | "assets.download" | "assets.delete" | "export.download" | "import.upload" | "maintenance.report" | "maintenance.repair" | "auth.login" | "auth.logout" | "auth.whoami" | "auth.bootstrap" | "admin.status" | "admin.users.list" | "admin.users.create" | "admin.users.update" | "admin.users.delete" | "admin.users.setPassword" | "admin.roles.list" | "admin.roles.create" | "admin.roles.update" | "admin.roles.delete" | "admin.permissions.list" | "admin.permissions.create" | "admin.permissions.update" | "admin.permissions.delete" | "admin.sessions.list" | "admin.sessions.revoke" | "admin.devices.list" | "admin.devices.revoke" | "admin.invites.list" | "admin.invites.create" | "admin.invites.revoke"
 export const OP_IDS: Record<OpName, number> = {
   "projects.list": 1,
   "projects.create": 2,
@@ -127,7 +127,28 @@ export const OP_IDS: Record<OpName, number> = {
   "auth.login": 33,
   "auth.logout": 34,
   "auth.whoami": 35,
-  "auth.bootstrap": 36
+  "auth.bootstrap": 36,
+  "admin.status": 37,
+  "admin.users.list": 38,
+  "admin.users.create": 39,
+  "admin.users.update": 40,
+  "admin.users.delete": 41,
+  "admin.users.setPassword": 42,
+  "admin.roles.list": 43,
+  "admin.roles.create": 44,
+  "admin.roles.update": 45,
+  "admin.roles.delete": 46,
+  "admin.permissions.list": 47,
+  "admin.permissions.create": 48,
+  "admin.permissions.update": 49,
+  "admin.permissions.delete": 50,
+  "admin.sessions.list": 51,
+  "admin.sessions.revoke": 52,
+  "admin.devices.list": 53,
+  "admin.devices.revoke": 54,
+  "admin.invites.list": 55,
+  "admin.invites.create": 56,
+  "admin.invites.revoke": 57
 }
 export const OP_NAMES: Record<number, OpName> = {
   1: "projects.list",
@@ -165,7 +186,28 @@ export const OP_NAMES: Record<number, OpName> = {
   33: "auth.login",
   34: "auth.logout",
   35: "auth.whoami",
-  36: "auth.bootstrap"
+  36: "auth.bootstrap",
+  37: "admin.status",
+  38: "admin.users.list",
+  39: "admin.users.create",
+  40: "admin.users.update",
+  41: "admin.users.delete",
+  42: "admin.users.setPassword",
+  43: "admin.roles.list",
+  44: "admin.roles.create",
+  45: "admin.roles.update",
+  46: "admin.roles.delete",
+  47: "admin.permissions.list",
+  48: "admin.permissions.create",
+  49: "admin.permissions.update",
+  50: "admin.permissions.delete",
+  51: "admin.sessions.list",
+  52: "admin.sessions.revoke",
+  53: "admin.devices.list",
+  54: "admin.devices.revoke",
+  55: "admin.invites.list",
+  56: "admin.invites.create",
+  57: "admin.invites.revoke"
 }
 export const OP_FORMS: Partial<Record<OpName, 'upload' | 'download'>> = {
   "assets.upload": "upload",
@@ -173,8 +215,8 @@ export const OP_FORMS: Partial<Record<OpName, 'upload' | 'download'>> = {
   "export.download": "download",
   "import.upload": "upload"
 }
-export const READ_ONLY_OPS: readonly number[] = [1, 3, 9, 10, 11, 16, 18, 22, 24, 27, 29, 31]
-export const IDEMPOTENT_OPS: readonly number[] = [1, 3, 9, 10, 11, 16, 18, 22, 24, 27, 29, 31]
+export const READ_ONLY_OPS: readonly number[] = [1, 3, 9, 10, 11, 16, 18, 22, 24, 27, 29, 31, 37, 38, 43, 47, 51, 53, 55]
+export const IDEMPOTENT_OPS: readonly number[] = [1, 3, 9, 10, 11, 16, 18, 22, 24, 27, 29, 31, 37, 38, 43, 47, 51, 53, 55]
 export const MOD_OP_FLAG = 2147483648
 export const MOD_LOCAL_MASK = 65535
 export const MOD_INDEX_SHIFT = 16
