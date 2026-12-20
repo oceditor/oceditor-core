@@ -1,0 +1,45 @@
+{
+  "abiMajor": 1,
+  "wasm": "mods/abi/abi_smoke.wasm",
+  "wasmSha256": "ccb33f47d4fc3b09901d577d6b0e9de9c9e016992f511067bbc699b2791a8b8a",
+  "sha256": "8cef7dac514de8e928d552e86a48ee7043479e064f6f92f67bfe9bbf08d084c8",
+  "granted": ["storage"],
+  "handlers": [2562],
+  "steps": [
+    { "name": "start", "op": "start", "cfgHex": "7b226d6f644964223a22736d6f6b65227d" },
+    { "name": "event:ping", "op": "event", "kind": 5, "bodyHex": "70696e67" },
+    { "name": "event:hello", "op": "event", "kind": 5, "bodyHex": "68656c6c6f" },
+    { "name": "event:emit", "op": "event", "kind": 5, "bodyHex": "656d6974" },
+    { "name": "event:denied", "op": "event", "kind": 5, "bodyHex": "64656e696564" },
+    { "name": "event:unknown", "op": "event", "kind": 5, "bodyHex": "756e6b6e6f776e" },
+    { "name": "event:tabLoad", "op": "event", "kind": 6, "bodyHex": "78" },
+    { "name": "resume", "op": "resume", "token": 7, "bodyHex": "616263" },
+    { "name": "stop", "op": "stop" }
+  ],
+  "expected": {
+    "abiVersion": 1,
+    "steps": [
+      { "name": "start", "ret": 0 },
+      { "name": "event:ping", "ret": 0, "resultHex": "706f6e67" },
+      { "name": "event:hello", "ret": 0 },
+      { "name": "event:emit", "ret": 0 },
+      { "name": "event:denied", "ret": -1 },
+      { "name": "event:unknown", "ret": -1 },
+      { "name": "event:tabLoad", "ret": -1 },
+      { "name": "resume", "ret": 0, "resultHex": "616263" },
+      { "name": "stop", "ret": 0 }
+    ],
+    "logs": [
+      { "level": 1, "hex": "6f632d7374617274" },
+      { "level": 1, "hex": "6576656e743a636f6d6d616e64" },
+      { "level": 0, "hex": "68656c6c6f2d6775657374" },
+      { "level": 1, "hex": "726573756d65" },
+      { "level": 1, "hex": "73746f70" }
+    ],
+    "calls": [
+      { "apiId": 2562, "hex": "6b3d76", "ret": 0 },
+      { "apiId": 1, "hex": "6b3d76", "ret": -1 }
+    ],
+    "emits": [{ "topicHex": "6e6f7465732e746162", "payloadHex": "6f70656e6564" }]
+  }
+}

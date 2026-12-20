@@ -1,0 +1,87 @@
+# OCEditor 协议 v2 · 操作表
+# 1..32 为内置 op（与 v1 REPO_OPS 一一对应且顺序冻结）。
+# 模组 op：opId = 0x80000000 | (modIndex << 16) | localOpId，modIndex 由 HELLO_ACK 下发。
+
+version: 1
+modOpFlag: 2147483648 # 0x80000000
+modLocalMask: 65535
+modIndexShift: 16
+
+ops:
+  projects.list: 1
+  projects.create: 2
+  projects.get: 3
+  projects.rename: 4
+  projects.delete: 5
+  projects.restore: 6
+  settings.update: 7
+  commit.create: 8
+  history.list: 9
+  history.get: 10
+  branches.list: 11
+  branches.create: 12
+  branches.update: 13
+  branches.delete: 14
+  branches.switch: 15
+  searchCache.read: 16
+  searchCache.write: 17
+  backups.list: 18
+  backups.create: 19
+  backups.delete: 20
+  backups.restore: 21
+  snapshots.list: 22
+  snapshots.create: 23
+  snapshots.get: 24
+  snapshots.restore: 25
+  assets.upload: 26
+  assets.download: 27
+  assets.delete: 28
+  export.download: 29
+  import.upload: 30
+  maintenance.report: 31
+  maintenance.repair: 32
+  # 鉴权登录：未认证连接唯一允许的 op；支持 密码 / API 密钥 / 会话令牌 / 旧共享令牌
+  auth.login: 33
+  # 吊销当前会话
+  auth.logout: 34
+  # 返回当前身份与角色
+  auth.whoami: 35
+  # 首启引导：用一次性引导码创建首个管理员（仅本机回环可用）
+  auth.bootstrap: 36
+
+# 传输形态：request=一问一答；upload=REQ 开始 + STREAM 上行；download=REQ 开始 + STREAM 下行
+forms:
+  assets.upload: upload
+  assets.download: download
+  export.download: download
+  import.upload: upload
+
+# 只读 op 集合（模组 repo.read 能力据此授权，也用于「服务器过新」降级只读时的拒绝表）
+readOnly:
+  - projects.list
+  - projects.get
+  - history.list
+  - history.get
+  - branches.list
+  - searchCache.read
+  - backups.list
+  - snapshots.list
+  - snapshots.get
+  - assets.download
+  - export.download
+  - maintenance.report
+
+# 幂等标注：网络重试安全（flagsB.IDEMPOTENT）
+idempotent:
+  - projects.list
+  - projects.get
+  - history.list
+  - history.get
+  - branches.list
+  - searchCache.read
+  - backups.list
+  - snapshots.list
+  - snapshots.get
+  - assets.download
+  - export.download
+  - maintenance.report

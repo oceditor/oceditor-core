@@ -1,0 +1,88 @@
+# 模组 ABI（三端共用）
+# 设计目标：C#(wasmtime) / Kotlin(Chicory) / 浏览器(WebAssembly) 行为逐字节一致。
+# 不引入 WASI；所有 I/O 通过 oc_call 多路复用。
+
+version: 1
+abiMajor: 1
+importModule: oceditor
+littleEndian: true
+stringEncoding: utf-8
+
+limits:
+  memoryBytes: 67108864 # 64 MiB
+  wallClockMs: 2000 # 单次事件
+  instructionBudget: 50000000 # 构建期注入计数器，三端一致
+  outputBytes: 1048576 # 单次输出上限
+  storageQuotaBytes: 5242880 # 5 MiB
+  threads: 0
+
+imports:
+  - name: oc_call
+    signature: "(i32 apiId, i32 reqPtr, i32 reqLen, i32 outPtr, i32 outCap) -> i32"
+    returns:
+      positive: 写入 outPtr 的字节数
+      "0": 成功且无返回
+      "-1": 能力未授权 / 被拒绝
+      "-2": 参数非法
+      "-3": PENDING（宿主异步中，稍后 oc_on_resume）
+      "-4": NEED_MORE（outCap 不足，返回所需长度由 oc_take_result 读取）
+  - name: oc_log
+    signature: "(i32 level, i32 ptr, i32 len) -> i32"
+    levels: { debug: 0, info: 1, warn: 2, error: 3 }
+  - name: oc_now_ms
+    signature: "() -> i64"
+  - name: oc_emit
+    signature: "(i32 topicPtr, i32 topicLen, i32 payloadPtr, i32 payloadLen) -> i32"
+  - name: oc_rand
+    signature: "(i32 ptr, i32 len) -> i32"
+    note: 需 random 能力（默认拒绝）
+
+exports:
+  - name: memory
+    kind: memory
+  - name: oc_abi_version
+    signature: "() -> i32"
+  - name: oc_alloc
+    signature: "(i32 size) -> i32"
+  - name: oc_free
+    signature: "(i32 ptr, i32 size) -> void"
+  - name: oc_start
+    signature: "(i32 cfgPtr, i32 cfgLen) -> i32"
+  - name: oc_on_event
+    signature: "(i32 ptr, i32 len) -> i32"
+  - name: oc_take_result
+    signature: "() -> i64"
+    note: "ptr << 32 | len；宿主取走后 guest 可复用缓冲"
+  - name: oc_on_resume
+    signature: "(i32 token, i32 ptr, i32 len) -> i32"
+  - name: oc_stop
+    signature: "() -> void"
+
+wire:
+  # 跨进程/协议隧道的模组 op 载荷：u8 version | u32 LE apiId | u32 LE bodyLen | body
+  # 注意：oc_call 的 reqPtr/reqLen 只传 body，apiId 由函数参数给出（避免重复头）。
+  version: 1
+  headerBytes: 9
+  bodyEncoding: cbor
+  maxBodyBytes: 8388608
+
+events:
+  # 宿主 → guest 的 oc_on_event 载荷：u8 kind | u32 LE bodyLen | body
+  kinds:
+    start: 1
+    commitBefore: 2
+    commitAfter: 3
+    entityValidate: 4
+    command: 5
+    tabLoad: 6
+    themeChanged: 7
+    projectOpened: 8
+    projectClosed: 9
+    settingsChanged: 10
+    resume: 11
+    stop: 12
+
+conformance:
+  wasm: mods/abi/abi_smoke.wasm
+  vectors: protocol/vectors/mod-abi/
+  rule: 三端对同一输入必须产出逐字节相同的输出与相同的日志序列

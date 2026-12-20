@@ -1,0 +1,265 @@
+{
+  "note": "协议 v2 一致性向量。expectedHex 由 packages/oceditor-core/tests/protocol-v2.test.ts 在 OCEDITOR_WRITE_VECTORS=1 时生成，禁止手工编辑。",
+  "cases": [
+    {
+      "name": "hello",
+      "frame": {
+        "type": 1,
+        "connEpoch": 0,
+        "payload": {
+          "versions": [
+            2
+          ],
+          "encodings": [
+            0,
+            2
+          ],
+          "compAlgs": [
+            2
+          ],
+          "compLevel": 6,
+          "maxFrame": 1048576,
+          "maxInflate": 67108864,
+          "schemaHash": "8f3c1a2b",
+          "capBits": 2047,
+          "platform": "windows",
+          "heartbeatSec": 20,
+          "clientName": "oceditor-winui",
+          "clientVersion": "0.3.0",
+          "token": "0123456789abcdef"
+        }
+      },
+      "expectedHex": "4f430201000000000000000000000068ad184070303132333435363738396162636465661842810218438200021844810218450618461a0010000018471a04000000184868386633633161326218491907ff184a6777696e646f7773184b14184c6e6f63656469746f722d77696e7569184d65302e332e30"
+    },
+    {
+      "name": "hello-ack",
+      "frame": {
+        "type": 2,
+        "connEpoch": 42,
+        "payload": {
+          "version": 2,
+          "encoding": 0,
+          "compAlg": 2,
+          "compThreshold": 1024,
+          "compMinRatio": 115,
+          "schemaHash": "8f3c1a2b",
+          "server": {
+            "version": "0.3.0",
+            "apiVersion": 2,
+            "dataDir": "C:/Users/demo/OCEditor/server-data",
+            "uptime": 12,
+            "formats": [
+              "oce",
+              "json",
+              "md",
+              "html"
+            ],
+            "maxAssetBytes": 26214400,
+            "wsPath": "/ws/v2"
+          },
+          "modOps": [],
+          "caps": 2047
+        }
+      },
+      "expectedHex": "4f430202000000002a0000000000007fa916021839a71665302e332e30183184636f6365646a736f6e626d646468746d6c18321a019000001834662f77732f763218350c18360218377822433a2f55736572732f64656d6f2f4f43456469746f722f7365727665722d646174611848683866336331613262184e00184f0218501904001851187318528018531907ff"
+    },
+    {
+      "name": "req-projects-list",
+      "frame": {
+        "type": 3,
+        "connEpoch": 42,
+        "opId": 1,
+        "reqId": 1,
+        "payload": {
+          "trash": false
+        }
+      },
+      "expectedHex": "4f430203000000002a00000001010004a1186ef4"
+    },
+    {
+      "name": "res-ok",
+      "frame": {
+        "type": 4,
+        "connEpoch": 42,
+        "reqId": 1,
+        "payload": [
+          {
+            "id": "prj_01",
+            "name": "示例工程",
+            "revision": 3,
+            "createdAt": "2026-01-01T00:00:00.000Z",
+            "updatedAt": "2026-01-02T00:00:00.000Z"
+          }
+        ]
+      },
+      "expectedHex": "4f430204000000002a0000000001005081a5016670726a5f3031036ce7a4bae4be8be5b7a5e7a88b0b7818323032362d30312d30315430303a30303a30302e3030305a0c7818323032362d30312d30325430303a30303a30302e3030305a0e03"
+    },
+    {
+      "name": "res-error",
+      "frame": {
+        "type": 4,
+        "connEpoch": 42,
+        "reqId": 2,
+        "statusCode": 22,
+        "flags": {
+          "hasStatus": true
+        },
+        "payload": {
+          "code": "revision_conflict",
+          "message": "版本冲突：数据已被其他窗口修改",
+          "details": {
+            "expectedRevision": 1,
+            "currentRevision": 2
+          }
+        }
+      },
+      "expectedHex": "4f430204100000002a000000000200164fa3183b717265766973696f6e5f636f6e666c696374183c782de78988e69cace586b2e7aa81efbc9ae695b0e68daee5b7b2e8a2abe585b6e4bb96e7aa97e58fa3e4bfaee694b9183da2182e01182f02"
+    },
+    {
+      "name": "stream-upload-first",
+      "frame": {
+        "type": 6,
+        "connEpoch": 42,
+        "opId": 26,
+        "reqId": 3,
+        "streamId": 1,
+        "seq": 0,
+        "flags": {
+          "more": true,
+          "encoding": 2
+        },
+        "payloadRawHex": "00112233445566778899aabbccddeeff"
+      },
+      "expectedHex": "4f430206010200002a0000001a030001001000112233445566778899aabbccddeeff"
+    },
+    {
+      "name": "stream-upload-last",
+      "frame": {
+        "type": 6,
+        "connEpoch": 42,
+        "opId": 26,
+        "reqId": 3,
+        "streamId": 1,
+        "seq": 1,
+        "flags": {
+          "more": false,
+          "encoding": 2
+        },
+        "payloadRawHex": "ffeeddccbbaa99887766554433221100"
+      },
+      "expectedHex": "4f430206000200002a0000001a0300010110ffeeddccbbaa99887766554433221100"
+    },
+    {
+      "name": "compressed-deflate",
+      "frame": {
+        "type": 4,
+        "connEpoch": 42,
+        "reqId": 4,
+        "payload": {
+          "id": "prj_01",
+          "name": "压缩用例",
+          "text": "这是一段用于验证 deflate 压缩协商的重复文本。这是一段用于验证 deflate 压缩协商的重复文本。这是一段用于验证 deflate 压缩协商的重复文本。这是一段用于验证 deflate 压缩协商的重复文本。这是一段用于验证 deflate 压缩协商的重复文本。"
+        }
+      },
+      "compress": {
+        "algorithm": 2,
+        "threshold": 1,
+        "minRatio": 115,
+        "level": 6
+      },
+      "expectedHex": "4f430204020800002a0000000004005ed7025bcc98565094156f60c89cf3b4affbf99e95cfa7ac78b2af5b42b692d1fac5fe99cf66ac7fb2a3e1d9baad20e15d7d2f57f5bc58dfa890929a96935892aa00d1f1b4b7ffe9d4b6e7b35a5eb6f73e5dd2fb6c5afbb3396b1e37348d64ed00"
+    },
+    {
+      "name": "ext-data",
+      "frame": {
+        "type": 3,
+        "connEpoch": 42,
+        "opId": 8,
+        "reqId": 5,
+        "payload": {
+          "id": "prj_01"
+        },
+        "extHex": "a1637a7a01"
+      },
+      "expectedHex": "4f430203040000002a0000000805000905a1016670726a5f3031a1637a7a01"
+    },
+    {
+      "name": "crc32c",
+      "frame": {
+        "type": 4,
+        "connEpoch": 42,
+        "reqId": 6,
+        "flags": {
+          "hasCrc32c": true
+        },
+        "payload": {
+          "ok": true,
+          "revision": 7
+        }
+      },
+      "expectedHex": "4f430204080000002a00000000060006a20e07183ef58e17a363"
+    },
+    {
+      "name": "ping",
+      "frame": {
+        "type": 7,
+        "connEpoch": 42,
+        "payload": {
+          "t": 1767225600000
+        }
+      },
+      "expectedHex": "4f430207000000002a0000000000000ca1183f1b0000019b76daa800"
+    },
+    {
+      "name": "pong",
+      "frame": {
+        "type": 8,
+        "connEpoch": 42,
+        "corrId": 9,
+        "payload": {
+          "t": 1767225600000
+        }
+      },
+      "expectedHex": "4f430208000000002a0000000000090ca1183f1b0000019b76daa800"
+    },
+    {
+      "name": "bye",
+      "frame": {
+        "type": 9,
+        "connEpoch": 42,
+        "payload": {
+          "code": "server_shutdown",
+          "message": "服务器关闭"
+        }
+      },
+      "expectedHex": "4f430209000000002a00000000000025a2183b6f7365727665725f73687574646f776e183c6fe69c8de58aa1e599a8e585b3e997ad"
+    },
+    {
+      "name": "mod-op",
+      "frame": {
+        "type": 3,
+        "connEpoch": 42,
+        "opId": 2147549191,
+        "reqId": 7,
+        "flags": {
+          "idempotent": false
+        },
+        "payload": {
+          "projectId": "prj_01",
+          "name": "自定义操作"
+        }
+      },
+      "expectedHex": "4f430203000000002a000000878084800807001aa2036fe887aae5ae9ae4b989e6938de4bd9c0f6670726a5f3031"
+    },
+    {
+      "name": "unknown-field",
+      "frame": {
+        "type": 4,
+        "connEpoch": 42,
+        "reqId": 8,
+        "payloadRawHex": "a2030219138801"
+      },
+      "expectedHex": "4f430204000000002a00000000080007a2030219138801"
+    }
+  ]
+}

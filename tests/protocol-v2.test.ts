@@ -29,7 +29,7 @@ import {
   type Frame
 } from '../src/protocol/v2'
 
-const vectorsUrl = new URL('../../../protocol/vectors/cases.json', import.meta.url)
+const vectorsUrl = new URL('../protocol/vectors/cases.json', import.meta.url)
 const vectorsPath = fileURLToPath(vectorsUrl)
 const writeMode = process.env.OCEDITOR_WRITE_VECTORS === '1'
 

@@ -1,0 +1,109 @@
+# OCEditor 协议 v2 · 帧与握手常量（IDL 权威来源）
+# 本文件由 protocol/codegen/cli.mjs 读取，生成各语言的常量文件；手改生成物会被 --check 拦下。
+# 变更规则：只能追加，不能复用已废弃的数值；破坏性变更必须升 major。
+
+meta:
+  name: oceditor
+  major: 2
+  minor: 0
+  path: /ws/v2
+  subprotocol: oceditor-v2
+  # 旧端点并行保留到 M6，之后删除
+  legacy:
+    path: /ws/v1
+    subprotocol: oceditor-v1
+  magic: [0x4f, 0x43] # "OC"
+
+limits:
+  maxFrameBytes: 1048576 # 控制帧上限 1 MiB
+  chunkSize: 262144 # 分片 256 KiB
+  maxAssetBytes: 26214400 # 25 MiB
+  maxImportBytes: 67108864 # 64 MiB
+  maxInflateBytes: 67108864 # 解压后上限，防解压炸弹
+  handshakeTimeoutMs: 10000
+  idleTimeoutMs: 60000
+  heartbeatMs: 20000
+  payloadMaxBytes: 8388608 # 单次请求/响应载荷上限
+  maxExtBytes: 1048576
+
+frameTypes:
+  HELLO: 1
+  HELLO_ACK: 2
+  REQ: 3
+  RES: 4
+  EVENT: 5
+  STREAM: 6
+  PING: 7
+  PONG: 8
+  BYE: 9
+  EXT: 10
+
+# flagsA（第 4 字节）
+flagsA:
+  MORE: 0 # 还有后续分片
+  COMPRESSED: 1 # payload+ext 已压缩
+  HAS_EXT: 2
+  HAS_CRC32C: 3
+  HAS_STATUS: 4 # 固定状态码存在（RES 失败时必开）
+  ACK_REQ: 5
+
+# flagsB（第 5 字节）：低 2 位编码、次 2 位压缩
+encodings:
+  CBOR: 0
+  JSON: 1 # 仅调试，生产不得使用
+  RAW: 2
+
+compression:
+  NONE: 0
+  ZSTD: 1 # 保留；宿主未实现时不得在握手中声明
+  DEFLATE: 2 # RFC1951 raw deflate，三端默认实现
+  defaultThresholdBytes: 1024
+  defaultMinRatioPercent: 115 # compressedLen * 100 <= payloadLen * 115 才值得压
+  # 说明：阈值与比率都只是建议值，由 HELLO_ACK 最终确定
+
+# 关闭码（WebSocket close code）
+closeCodes:
+  UNAUTHORIZED: 4401
+  FORBIDDEN_ORIGIN: 4403
+  IDLE_TIMEOUT: 4408
+  PROTOCOL_ERROR: 4400
+  SERVER_SHUTDOWN: 4409
+
+# HELLO / HELLO_ACK 字段（CBOR 编码，键名经 fields.yaml 映射为整数）
+handshake:
+  helloFields:
+    - versions
+    - encodings
+    - compAlgs
+    - compLevel
+    - maxFrame
+    - maxInflate
+    - schemaHash
+    - capBits
+    - platform
+    - heartbeatSec
+    - clientName
+    - clientVersion
+    - token
+  helloAckFields:
+    - version
+    - encoding
+    - compAlg
+    - compThreshold
+    - compMinRatio
+    - schemaHash
+    - server
+    - modOps
+    - caps
+    - degraded
+    - auth
+  # 鉴权挑战：每条连接独立下发，客户端用 salt 派生证明，不发送明文 token
+  authChallenge:
+    modes: [pbkdf2-sha256]
+    defaultIterations: 120000
+    saltBytes: 32
+    fields: [mode, salt, iterations, digest, required]
+  # 鉴权证明：未认证连接唯一允许的 op，参数为派生结果的十六进制串
+  proof:
+    op: auth.proof
+    fields: [mode, proof]

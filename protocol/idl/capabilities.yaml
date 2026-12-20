@@ -1,0 +1,154 @@
+# 模组能力与 API 编号
+# apiId = (domain << 8) | methodId
+# 宿主按 apiId 查表，未列出的 apiId 一律拒绝（默认拒绝，不是默认允许）。
+# 负白名单里的能力永不下发任何 apiId。
+
+version: 1
+
+capabilityBits:
+  repoRead: 1
+  repoWrite: 2
+  entity: 4
+  hooks: 8
+  search: 16
+  assets: 32
+  export: 64
+  ui: 128
+  theme: 256
+  storage: 512
+  notify: 1024
+  modData: 2048
+
+domains:
+  repoRead: 1
+  repoWrite: 2
+  entity: 3
+  hooks: 4
+  search: 5
+  assets: 6
+  export: 7
+  ui: 8
+  theme: 9
+  storage: 10
+  notify: 11
+  modData: 12
+
+apis:
+  # repo.read —— 只读，等价于 readOnly op 集合
+  repo.listProjects: { domain: repoRead, method: 1, maps: projects.list }
+  repo.getProject: { domain: repoRead, method: 2, maps: projects.get }
+  repo.listHistory: { domain: repoRead, method: 3, maps: history.list }
+  repo.getCommit: { domain: repoRead, method: 4, maps: history.get }
+  repo.listBranches: { domain: repoRead, method: 5, maps: branches.list }
+  repo.listSnapshots: { domain: repoRead, method: 6, maps: snapshots.list }
+  repo.getSnapshot: { domain: repoRead, method: 7, maps: snapshots.get }
+  repo.readSearchCache: { domain: repoRead, method: 8, maps: searchCache.read }
+  repo.listBackups: { domain: repoRead, method: 9, maps: backups.list }
+
+  # repo.write —— 必须走 commit 管线，不能直接写库
+  repo.createProject: { domain: repoWrite, method: 1, maps: projects.create }
+  repo.renameProject: { domain: repoWrite, method: 2, maps: projects.rename }
+  repo.deleteProject: { domain: repoWrite, method: 3, maps: projects.delete }
+  repo.commit: { domain: repoWrite, method: 4, maps: commit.create }
+  repo.updateSettings: { domain: repoWrite, method: 5, maps: settings.update }
+  repo.createBranch: { domain: repoWrite, method: 6, maps: branches.create }
+  repo.updateBranch: { domain: repoWrite, method: 7, maps: branches.update }
+  repo.deleteBranch: { domain: repoWrite, method: 8, maps: branches.delete }
+  repo.switchBranch: { domain: repoWrite, method: 9, maps: branches.switch }
+  repo.createSnapshot: { domain: repoWrite, method: 10, maps: snapshots.create }
+  repo.restoreSnapshot: { domain: repoWrite, method: 11, maps: snapshots.restore }
+
+  # entity —— 类型化读写，内部转成 put/delete，仍受校验与乐观锁约束
+  entity.read: { domain: entity, method: 1 }
+  entity.list: { domain: entity, method: 2 }
+  entity.put: { domain: entity, method: 3 }
+  entity.delete: { domain: entity, method: 4 }
+  entity.validate: { domain: entity, method: 5 }
+
+  # hooks —— 宿主在管线固定位置回调，返回值可被拒绝或采纳
+  hook.commitBefore: { domain: hooks, method: 1 }
+  hook.commitAfter: { domain: hooks, method: 2 }
+  hook.entityValidate: { domain: hooks, method: 3 }
+  hook.exportBefore: { domain: hooks, method: 4 }
+
+  # search
+  search.query: { domain: search, method: 1 }
+  search.readCache: { domain: search, method: 2 }
+  search.writeCache: { domain: search, method: 3 }
+
+  # assets
+  asset.read: { domain: assets, method: 1 }
+  asset.put: { domain: assets, method: 2 }
+  asset.delete: { domain: assets, method: 3 }
+  asset.list: { domain: assets, method: 4 }
+
+  # export（只读渲染请求，不能替换渲染实现）
+  export.request: { domain: export, method: 1, maps: export.download }
+  export.renderText: { domain: export, method: 2 }
+
+  # ui（仅声明式，宿主校验 schema）
+  ui.registerTabs: { domain: ui, method: 1 }
+  ui.registerCommands: { domain: ui, method: 2 }
+  ui.registerPanels: { domain: ui, method: 3 }
+  ui.openView: { domain: ui, method: 4 }
+  ui.notify: { domain: ui, method: 5 }
+
+  # theme（语义 token，仅这 9 个色 + 3 个排版刻度）
+  theme.setTokens: { domain: theme, method: 1 }
+
+  # storage（命名空间 KV，配额 5 MiB）
+  storage.get: { domain: storage, method: 1 }
+  storage.set: { domain: storage, method: 2 }
+  storage.delete: { domain: storage, method: 3 }
+  storage.list: { domain: storage, method: 4 }
+
+  # notify
+  notify.toast: { domain: notify, method: 1 }
+
+  # modData —— 模组自有命名空间 SQL 表（表名必须以 mod_<modId>_ 开头）
+  # mode=commit：写操作加入宿主 commit 事务，随工程提交一起可见/回滚；
+  # mode=self：模组自行管理事务，数据不进入版本历史。
+  modSql.execute: { domain: modData, method: 1 }
+  modSql.query: { domain: modData, method: 2 }
+  modSql.batch: { domain: modData, method: 3 }
+  modSql.transaction: { domain: modData, method: 4 }
+
+themeTokens:
+  - bg
+  - surface
+  - raised
+  - line
+  - ink
+  - muted
+  - accent
+  - accent-soft
+  - danger
+  - fontSizeBase
+  - fontFamily
+  - radius
+
+# 永不下发 apiId 的能力（禁止清单）
+denied:
+  - filesystem.read
+  - filesystem.write
+  - process.spawn
+  - process.kill
+  - net.socket
+  - net.http
+  - window.control
+  - menu.control
+  - clipboard.read
+  - clipboard.write
+  - registry.read
+  - registry.write
+  - system.settings
+  - system.info
+  - auth.token
+  - server.lifecycle
+  - db.rawSql
+  - db.coreTables
+  - db.otherModTables
+  - mod.otherData
+  - update.check
+  - hotkey.global
+  - eval.dynamicCode
