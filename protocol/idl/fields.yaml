@@ -306,3 +306,12 @@ fields:
   ttlHours: 298
   active: 299
   userCount: 300
+  # --- 工程访问控制与审计日志 (301-306) ---
+  access: 301
+  members: 302
+  target: 303
+  result: 304
+  ip: 305
+  logs: 306
+  # --- 幂等键 (307) ---
+  idempotencyKey: 307

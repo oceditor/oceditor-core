@@ -56,6 +56,79 @@ const abiImportEntries = modAbi.imports ?? []
 const abiExportEntries = modAbi.exports ?? []
 const abiEventEntries = Object.entries(modAbi.events?.kinds ?? {})
 
+/* ----------------------------- IDL 一致性校验 ----------------------------- */
+function fail(message) {
+  console.error(`[codegen] IDL 校验失败：${message}`)
+  process.exit(1)
+}
+
+const opMeta = ops.opMeta ?? {}
+const allowedScopes = new Set(['global', 'project', 'server', 'auth'])
+const allowedGrants = new Set(['user.role', 'user.existing', 'role.permissions', 'invite.role', 'backup.all'])
+const allowedResultKinds = new Set(['collection', 'single', 'stream', 'scalar'])
+for (const name of Object.keys(opMeta)) {
+  if (!(name in ops.ops)) fail(`opMeta 引用了未登记的 op：${name}`)
+}
+for (const name of opNames) {
+  const meta = opMeta[name]
+  if (!meta || typeof meta !== 'object') fail(`opMeta 缺少 ${name}`)
+  if (!allowedScopes.has(meta.scope)) fail(`${name} 的 scope 非法：${meta.scope}`)
+  if (typeof meta.permission !== 'string' || meta.permission.length === 0) {
+    fail(`${name} 缺少 permission 声明（启动自检禁止漏配）`)
+  }
+  if (meta.scope === 'project') {
+    if (!['read', 'write', 'owner'].includes(meta.access)) fail(`${name} 的 project access 非法：${meta.access}`)
+    if (typeof meta.field !== 'string' || meta.field.length === 0) fail(`${name} 缺少 project field`)
+  }
+  if (meta.scope === 'server' && !meta.permission.startsWith('server.')) {
+    fail(`${name} 的 server op 权限必须以 server. 开头`)
+  }
+  if (meta.scope === 'auth' && !meta.permission.startsWith('auth.')) {
+    fail(`${name} 的 auth op 权限必须以 auth. 开头`)
+  }
+  if (meta.scope === 'project' && !meta.permission.startsWith('project.') && !meta.permission.startsWith('server.')) {
+    fail(`${name} 的 project op 权限必须以 project. 或 server. 开头`)
+  }
+  if (meta.scope === 'global' && !meta.permission.startsWith('project.') && !meta.permission.startsWith('server.')) {
+    fail(`${name} 的 global op 权限必须以 project. 或 server. 开头`)
+  }
+  if (meta.grant !== undefined && !allowedGrants.has(meta.grant)) fail(`${name} 的 grant 非法：${meta.grant}`)
+  if (!allowedResultKinds.has(meta.resultKind)) fail(`${name} 缺少合法 resultKind 声明`)
+}
+for (const [listName, list] of [
+  ['readOnly', readOnlyNames],
+  ['idempotent', idempotentNames]
+]) {
+  const seen = new Set()
+  for (const name of list) {
+    if (!(name in ops.ops)) fail(`${listName} 引用了未登记的 op：${name}`)
+    if (seen.has(name)) fail(`${listName} 存在重复项：${name}`)
+    seen.add(name)
+  }
+}
+
+const modApiMaps = apiEntries.filter(([, def]) => def.maps !== undefined)
+for (const [api, def] of modApiMaps) {
+  const mapped = String(def.maps)
+  if (!(mapped in ops.ops)) fail(`能力 ${api} 映射到未登记的 op：${mapped}`)
+  if (
+    mapped.startsWith('admin.') ||
+    mapped.startsWith('auth.') ||
+    mapped.startsWith('backups.') ||
+    mapped.startsWith('maintenance.') ||
+    mapped.startsWith('projects.members.') ||
+    mapped.startsWith('projects.audit.')
+  ) {
+    fail(`模组能力 ${api} 不得映射到管理/运维 op：${mapped}`)
+  }
+}
+
+const opMetaEntries = opIdEntries.map(([name, id]) => [id, opMeta[name]])
+const permissionEntries = opMetaEntries.filter(([, meta]) => meta.permission)
+const guardEntries = opMetaEntries.filter(([, meta]) => meta.scope === 'project')
+const grantEntries = opMetaEntries.map(([id, meta]) => [id, meta.grant ?? 'none'])
+const resultKindEntries = opMetaEntries.map(([id, meta]) => [id, meta.resultKind])
+
 const opcodes = `${banner}
 export const PROTOCOL_MAJOR = ${protocol.meta.major}
 export const PROTOCOL_MINOR = ${protocol.meta.minor}
@@ -79,16 +152,14 @@ export const FLAG_A_BIT = {
   COMPRESSED: ${protocol.flagsA.COMPRESSED},
   HAS_EXT: ${protocol.flagsA.HAS_EXT},
   HAS_CRC32C: ${protocol.flagsA.HAS_CRC32C},
-  HAS_STATUS: ${protocol.flagsA.HAS_STATUS},
-  ACK_REQ: ${protocol.flagsA.ACK_REQ}
+  HAS_STATUS: ${protocol.flagsA.HAS_STATUS}
 } as const
 export const FLAG_A = {
   MORE: 1 << FLAG_A_BIT.MORE,
   COMPRESSED: 1 << FLAG_A_BIT.COMPRESSED,
   HAS_EXT: 1 << FLAG_A_BIT.HAS_EXT,
   HAS_CRC32C: 1 << FLAG_A_BIT.HAS_CRC32C,
-  HAS_STATUS: 1 << FLAG_A_BIT.HAS_STATUS,
-  ACK_REQ: 1 << FLAG_A_BIT.ACK_REQ
+  HAS_STATUS: 1 << FLAG_A_BIT.HAS_STATUS
 } as const
 
 export const Encoding = {
@@ -114,7 +185,18 @@ export const PROTOCOL_LIMITS = {
   idleTimeoutMs: ${protocol.limits.idleTimeoutMs},
   heartbeatMs: ${protocol.limits.heartbeatMs},
   payloadMaxBytes: ${protocol.limits.payloadMaxBytes},
-  maxExtBytes: ${protocol.limits.maxExtBytes}
+  maxExtBytes: ${protocol.limits.maxExtBytes},
+  maxVarintBytes: ${protocol.limits.maxVarintBytes},
+  maxVarintValue: ${protocol.limits.maxVarintValue},
+  preAuthPayloadMaxBytes: ${protocol.limits.preAuthPayloadMaxBytes},
+  preAuthInflateMaxBytes: ${protocol.limits.preAuthInflateMaxBytes},
+  maxCborDepth: ${protocol.limits.maxCborDepth},
+  maxCborContainerItems: ${protocol.limits.maxCborContainerItems},
+  maxCborStringBytes: ${protocol.limits.maxCborStringBytes},
+  maxExportBytes: ${protocol.limits.maxExportBytes},
+  streamIdleTimeoutMs: ${protocol.limits.streamIdleTimeoutMs},
+  streamMaxDurationMs: ${protocol.limits.streamMaxDurationMs},
+  idempotencyTtlHours: ${protocol.limits.idempotencyTtlHours}
 } as const
 
 export const CLOSE_CODES = {
@@ -136,6 +218,32 @@ export const IDEMPOTENT_OPS: readonly number[] = [${idempotentNames.map((n) => o
 export const MOD_OP_FLAG = ${ops.modOpFlag}
 export const MOD_LOCAL_MASK = ${ops.modLocalMask}
 export const MOD_INDEX_SHIFT = ${ops.modIndexShift}
+
+export type OpScope = 'global' | 'project' | 'server' | 'auth'
+export type ProjectAccessLevel = 'read' | 'write' | 'owner'
+export interface OpMeta {
+  scope: OpScope
+  permission?: string
+  access?: ProjectAccessLevel
+  field?: string
+  grant?: string
+  resultKind?: string
+}
+export const OP_META: Partial<Record<number, OpMeta>> = {
+${opMetaEntries.map(([id, meta]) => `  ${id}: ${JSON.stringify(meta)}`).join(',\n')}
+}
+export const OP_PERMISSIONS: Record<number, string> = {
+${permissionEntries.map(([id, meta]) => `  ${id}: ${JSON.stringify(meta.permission)}`).join(',\n')}
+}
+export const OP_PROJECT_GUARDS: Record<number, { access: ProjectAccessLevel; field: string }> = {
+${guardEntries.map(([id, meta]) => `  ${id}: { access: ${JSON.stringify(meta.access)}, field: ${JSON.stringify(meta.field)} }`).join(',\n')}
+}
+export const OP_GRANTS: Record<number, string> = {
+${grantEntries.map(([id, grant]) => `  ${id}: ${JSON.stringify(grant)}`).join(',\n')}
+}
+export const OP_RESULT_KINDS: Record<number, string> = {
+${resultKindEntries.map(([id, kind]) => `  ${id}: ${JSON.stringify(kind)}`).join(',\n')}
+}
 
 export type ErrorCode = ${errorEntries.map(([k]) => JSON.stringify(k)).join(' | ')}
 export const ERROR_IDS: Record<ErrorCode, number> = {
@@ -203,6 +311,12 @@ ${apiEntries
   })
   .join(',\n')}
 }
+/** 模组 API → 允许映射的 op 名（显式逐 API 白名单；禁止映射管理/运维 op）。 */
+export const MOD_API_OPS: Record<number, string> = {
+${modApiMaps
+  .map(([, def]) => `  [(${capabilities.domains[def.domain]} << 8) | ${def.method}]: ${JSON.stringify(def.maps)}`)
+  .join(',\n')}
+}
 export const THEME_TOKENS = [
 ${(capabilities.themeTokens ?? []).map((t) => `  ${JSON.stringify(t)}`).join(',\n')}
 ] as const
@@ -251,6 +365,17 @@ public static class ProtocolConstants
     public const int HeartbeatMs = ${protocol.limits.heartbeatMs};
     public const int PayloadMaxBytes = ${protocol.limits.payloadMaxBytes};
     public const int MaxExtBytes = ${protocol.limits.maxExtBytes};
+    public const int MaxVarintBytes = ${protocol.limits.maxVarintBytes};
+    public const ulong MaxVarintValue = ${protocol.limits.maxVarintValue}UL;
+    public const int PreAuthPayloadMaxBytes = ${protocol.limits.preAuthPayloadMaxBytes};
+    public const int PreAuthInflateMaxBytes = ${protocol.limits.preAuthInflateMaxBytes};
+    public const int MaxCborDepth = ${protocol.limits.maxCborDepth};
+    public const int MaxCborContainerItems = ${protocol.limits.maxCborContainerItems};
+    public const int MaxCborStringBytes = ${protocol.limits.maxCborStringBytes};
+    public const int MaxExportBytes = ${protocol.limits.maxExportBytes};
+    public const int StreamIdleTimeoutMs = ${protocol.limits.streamIdleTimeoutMs};
+    public const int StreamMaxDurationMs = ${protocol.limits.streamMaxDurationMs};
+    public const int IdempotencyTtlHours = ${protocol.limits.idempotencyTtlHours};
     public const int CompressionDefaultThreshold = ${protocol.compression.defaultThresholdBytes};
     public const int CompressionDefaultMinRatio = ${protocol.compression.defaultMinRatioPercent};
     public const uint ModOpFlag = ${ops.modOpFlag}u;
@@ -317,6 +442,37 @@ ${readOnlyNames.map((n) => `        ${ops.ops[n]}`).join(',\n')}
     {
 ${idempotentNames.map((n) => `        ${ops.ops[n]}`).join(',\n')}
     };
+
+    /// <summary>server.* 权限映射（由 ops.yaml opMeta 生成，禁止默认放行）。</summary>
+    public static readonly IReadOnlyDictionary<uint, string> OpPermissions = new Dictionary<uint, string>
+    {
+${permissionEntries.map(([id, meta]) => `        [${id}] = ${JSON.stringify(meta.permission)}`).join(',\n')}
+    };
+
+    /// <summary>op 作用域声明（auth/global/project/server），由 ops.yaml opMeta 生成。</summary>
+    public static readonly IReadOnlyDictionary<uint, string> OpScopes = new Dictionary<uint, string>
+    {
+${opMetaEntries.map(([id, meta]) => `        [${id}] = ${JSON.stringify(meta.scope)}`).join(',\n')}
+    };
+
+    /// <summary>project op 守卫（由 ops.yaml opMeta 生成）：最低访问级别与工程 id 来源字段。</summary>
+    public static readonly IReadOnlyDictionary<uint, (string Access, string Field)> OpProjectGuards =
+        new Dictionary<uint, (string Access, string Field)>
+        {
+${guardEntries.map(([id, meta]) => `            [${id}] = (${JSON.stringify(meta.access)}, ${JSON.stringify(meta.field)})`).join(',\n')}
+        };
+
+    /// <summary>授予上限分类（由 ops.yaml opMeta.grant 生成）。</summary>
+    public static readonly IReadOnlyDictionary<uint, string> OpGrants = new Dictionary<uint, string>
+    {
+${grantEntries.map(([id, grant]) => `        [${id}] = ${JSON.stringify(grant)}`).join(',\n')}
+    };
+
+    /// <summary>结果形态（collection / single / stream / scalar），用于第 4 类集合可见性规则。</summary>
+    public static readonly IReadOnlyDictionary<uint, string> OpResultKinds = new Dictionary<uint, string>
+    {
+${resultKindEntries.map(([id, kind]) => `        [${id}] = ${JSON.stringify(kind)}`).join(',\n')}
+    };
 }
 `
 
@@ -364,6 +520,15 @@ ${apiEntries
   .join(',\n')}
         };
 
+    /// <summary>模组 API → 允许映射的 op（显式逐 API 白名单；禁止映射管理/运维 op）。</summary>
+    public static readonly System.Collections.Generic.IReadOnlyDictionary<uint, string> ApiOps =
+        new System.Collections.Generic.Dictionary<uint, string>
+        {
+${modApiMaps
+  .map(([, def]) => `            [(${capabilities.domains[def.domain]}u << 8) | ${def.method}u] = ${JSON.stringify(def.maps)}`)
+  .join(',\n')}
+        };
+
     public static class Events
     {
 ${abiEventEntries.map(([k, v]) => `        public const byte ${pascal(k)} = ${v};`).join('\n')}
@@ -403,6 +568,17 @@ object ProtocolConstants {
     const val HEARTBEAT_MS = ${protocol.limits.heartbeatMs}
     const val PAYLOAD_MAX_BYTES = ${protocol.limits.payloadMaxBytes}
     const val MAX_EXT_BYTES = ${protocol.limits.maxExtBytes}
+    const val MAX_VARINT_BYTES = ${protocol.limits.maxVarintBytes}
+    const val MAX_VARINT_VALUE = ${protocol.limits.maxVarintValue}L
+    const val PRE_AUTH_PAYLOAD_MAX_BYTES = ${protocol.limits.preAuthPayloadMaxBytes}
+    const val PRE_AUTH_INFLATE_MAX_BYTES = ${protocol.limits.preAuthInflateMaxBytes}
+    const val MAX_CBOR_DEPTH = ${protocol.limits.maxCborDepth}
+    const val MAX_CBOR_CONTAINER_ITEMS = ${protocol.limits.maxCborContainerItems}
+    const val MAX_CBOR_STRING_BYTES = ${protocol.limits.maxCborStringBytes}
+    const val MAX_EXPORT_BYTES = ${protocol.limits.maxExportBytes}
+    const val STREAM_IDLE_TIMEOUT_MS = ${protocol.limits.streamIdleTimeoutMs}
+    const val STREAM_MAX_DURATION_MS = ${protocol.limits.streamMaxDurationMs}
+    const val IDEMPOTENCY_TTL_HOURS = ${protocol.limits.idempotencyTtlHours}
     const val COMPRESSION_DEFAULT_THRESHOLD = ${protocol.compression.defaultThresholdBytes}
     const val COMPRESSION_DEFAULT_MIN_RATIO = ${protocol.compression.defaultMinRatioPercent}
     const val MOD_OP_FLAG = ${ops.modOpFlag}L
@@ -455,6 +631,22 @@ ${readOnlyNames.map((n) => `        ${ops.ops[n]}L`).join(',\n')}
     val IDEMPOTENT_OPS: Set<Long> = setOf(
 ${idempotentNames.map((n) => `        ${ops.ops[n]}L`).join(',\n')}
     )
+
+    val OP_PERMISSIONS: Map<Long, String> = mapOf(
+${permissionEntries.map(([id, meta]) => `        ${id}L to ${JSON.stringify(meta.permission)}`).join(',\n')}
+    )
+
+    val OP_PROJECT_GUARDS: Map<Long, Pair<String, String>> = mapOf(
+${guardEntries.map(([id, meta]) => `        ${id}L to (${JSON.stringify(meta.access)} to ${JSON.stringify(meta.field)})`).join(',\n')}
+    )
+
+    val OP_GRANTS: Map<Long, String> = mapOf(
+${grantEntries.map(([id, grant]) => `        ${id}L to ${JSON.stringify(grant)}`).join(',\n')}
+    )
+
+    val OP_RESULT_KINDS: Map<Long, String> = mapOf(
+${resultKindEntries.map(([id, kind]) => `        ${id}L to ${JSON.stringify(kind)}`).join(',\n')}
+    )
 }
 `
 
@@ -496,6 +688,11 @@ ${apiEntries.map(([name, def]) => `        (((${capabilities.domains[def.domain]
 
     val CAPABILITY_DOMAINS: Map<String, Int> = mapOf(
 ${capDomainEntries.map(([name, domain]) => `        ${JSON.stringify(name)} to ${domain}`).join(',\n')}
+    )
+
+    /** 模组 API → 允许映射的 op 名（显式逐 API 白名单；禁止映射管理/运维 op）。 */
+    val API_OPS: Map<Int, String> = mapOf(
+${modApiMaps.map(([, def]) => `        (((${capabilities.domains[def.domain]}) shl 8) or ${def.method}) to ${JSON.stringify(def.maps)}`).join(',\n')}
     )
 
     object Events {

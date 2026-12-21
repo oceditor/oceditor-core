@@ -40,7 +40,8 @@ ops:
   import.upload: 30
   maintenance.report: 31
   maintenance.repair: 32
-  # 鉴权登录：未认证连接唯一允许的 op；支持 密码 / API 密钥 / 会话令牌 / 旧共享令牌
+  # 鉴权登录：未认证连接允许的 op（与 auth.bootstrap 并列）；支持 密码 / API 密钥 / 会话令牌 / 邀请码
+  # 共享 token 已彻底移除，载荷出现 token 字段即拒绝
   auth.login: 33
   # 吊销当前会话
   auth.logout: 34
@@ -70,6 +71,14 @@ ops:
   admin.invites.list: 55
   admin.invites.create: 56
   admin.invites.revoke: 57
+  # 工程成员：列表（read 成员可见）/ 授权或改级别 / 移除 / 可添加候选（owner）
+  projects.members.list: 58
+  projects.members.set: 59
+  projects.members.remove: 60
+  projects.members.candidates: 61
+  # 审计日志：服务器级（server.audit.read）与工程级（owner 或 server_admin）
+  admin.audit.list: 62
+  projects.audit.list: 63
 
 # 传输形态：request=一问一答；upload=REQ 开始 + STREAM 上行；download=REQ 开始 + STREAM 下行
 forms:
@@ -78,8 +87,10 @@ forms:
   export.download: download
   import.upload: upload
 
-# 只读 op 集合（模组 repo.read 能力据此授权，也用于「服务器过新」降级只读时的拒绝表）
+# 只读 op 集合：仅用于「服务器过新」降级只读时的写拒绝表与只读语义标注。
+# 不得作为模组授权表或默认放行表；模组能力按 capabilities.yaml 的显式逐 API 白名单（maps）授权。
 readOnly:
+  - auth.whoami
   - projects.list
   - projects.get
   - history.list
@@ -99,8 +110,82 @@ readOnly:
   - admin.sessions.list
   - admin.devices.list
   - admin.invites.list
+  - projects.members.list
+  - projects.members.candidates
+  - admin.audit.list
+  - projects.audit.list
 
-# 幂等标注：网络重试安全（flagsB.IDEMPOTENT）
+# op 权限与作用域声明（全量必填，codegen 强制校验，禁止默认放行）。
+# scope: auth | global | project | server
+# project op 必填 access(read|write|owner) 与 field（工程 id 来源字段，支持 record.projectId 形式）；
+# server op 必填 permission（server.* 权限标识）；auth op 不额外声明。
+opMeta:
+  projects.list: { scope: global, permission: project.list, resultKind: collection }
+  projects.create: { scope: global, permission: project.create, resultKind: single }
+  projects.get: { scope: project, access: read, field: id, permission: project.read, resultKind: single }
+  projects.rename: { scope: project, access: write, field: id, permission: project.write, resultKind: single }
+  projects.delete: { scope: project, access: owner, field: id, permission: project.owner, resultKind: scalar }
+  projects.restore: { scope: project, access: owner, field: id, permission: project.owner, resultKind: scalar }
+  settings.update: { scope: project, access: write, field: id, permission: project.write, resultKind: single }
+  commit.create: { scope: project, access: write, field: id, permission: project.write, resultKind: single }
+  history.list: { scope: project, access: read, field: id, permission: project.read, resultKind: collection }
+  history.get: { scope: project, access: read, field: id, permission: project.read, resultKind: single }
+  branches.list: { scope: project, access: read, field: id, permission: project.read, resultKind: collection }
+  branches.create: { scope: project, access: write, field: id, permission: project.write, resultKind: single }
+  branches.update: { scope: project, access: write, field: id, permission: project.write, resultKind: single }
+  branches.delete: { scope: project, access: write, field: id, permission: project.write, resultKind: scalar }
+  branches.switch: { scope: project, access: write, field: id, permission: project.write, resultKind: single }
+  searchCache.read: { scope: project, access: read, field: id, permission: project.read, resultKind: single }
+  searchCache.write: { scope: project, access: write, field: record.projectId, permission: project.write, resultKind: scalar }
+  backups.list: { scope: server, permission: server.backups.read, resultKind: collection }
+  backups.create: { scope: server, permission: server.backups.write, resultKind: single }
+  backups.delete: { scope: server, permission: server.backups.write, resultKind: scalar }
+  backups.restore: { scope: server, permission: server.backups.restore, grant: backup.all, resultKind: single }
+  snapshots.list: { scope: project, access: read, field: id, permission: project.read, resultKind: collection }
+  snapshots.create: { scope: project, access: write, field: id, permission: project.write, resultKind: single }
+  snapshots.get: { scope: project, access: read, field: id, permission: project.read, resultKind: single }
+  snapshots.restore: { scope: project, access: write, field: id, permission: project.write, resultKind: single }
+  assets.upload: { scope: project, access: write, field: projectId, permission: project.write, resultKind: stream }
+  assets.download: { scope: project, access: read, field: projectId, permission: project.read, resultKind: stream }
+  assets.delete: { scope: project, access: write, field: projectId, permission: project.write, resultKind: scalar }
+  export.download: { scope: project, access: read, field: projectId, permission: project.read, resultKind: stream }
+  # overwrite=true 时由服务端额外要求 owner（见规范 5.2）
+  import.upload: { scope: project, access: write, field: projectId, permission: project.import, resultKind: stream }
+  maintenance.report: { scope: global, permission: server.maintenance.run, resultKind: collection }
+  maintenance.repair: { scope: project, access: write, field: projectId, permission: server.maintenance.run, resultKind: single }
+  auth.login: { scope: auth, permission: auth.login, resultKind: single }
+  auth.logout: { scope: auth, permission: auth.self, resultKind: scalar }
+  auth.whoami: { scope: auth, permission: auth.self, resultKind: single }
+  auth.bootstrap: { scope: auth, permission: auth.bootstrap, resultKind: single }
+  admin.status: { scope: server, permission: server.status.read, resultKind: single }
+  admin.users.list: { scope: server, permission: server.users.read, resultKind: collection }
+  admin.users.create: { scope: server, permission: server.users.create, grant: user.role, resultKind: single }
+  admin.users.update: { scope: server, permission: server.users.update, grant: user.role, resultKind: single }
+  admin.users.delete: { scope: server, permission: server.users.delete, grant: user.existing, resultKind: scalar }
+  admin.users.setPassword: { scope: server, permission: server.users.password, grant: user.existing, resultKind: scalar }
+  admin.roles.list: { scope: server, permission: server.roles.read, resultKind: collection }
+  admin.roles.create: { scope: server, permission: server.roles.create, grant: role.permissions, resultKind: single }
+  admin.roles.update: { scope: server, permission: server.roles.update, grant: role.permissions, resultKind: single }
+  admin.roles.delete: { scope: server, permission: server.roles.delete, grant: role.permissions, resultKind: scalar }
+  admin.permissions.list: { scope: server, permission: server.permissions.read, resultKind: collection }
+  admin.permissions.create: { scope: server, permission: server.permissions.create, resultKind: single }
+  admin.permissions.update: { scope: server, permission: server.permissions.update, resultKind: single }
+  admin.permissions.delete: { scope: server, permission: server.permissions.delete, resultKind: scalar }
+  admin.sessions.list: { scope: server, permission: server.sessions.read, resultKind: collection }
+  admin.sessions.revoke: { scope: server, permission: server.sessions.revoke, grant: user.existing, resultKind: scalar }
+  admin.devices.list: { scope: server, permission: server.devices.read, resultKind: collection }
+  admin.devices.revoke: { scope: server, permission: server.devices.revoke, grant: user.existing, resultKind: scalar }
+  admin.invites.list: { scope: server, permission: server.invites.read, resultKind: collection }
+  admin.invites.create: { scope: server, permission: server.invites.create, grant: invite.role, resultKind: single }
+  admin.invites.revoke: { scope: server, permission: server.invites.revoke, grant: invite.role, resultKind: scalar }
+  projects.members.list: { scope: project, access: read, field: id, permission: project.read, resultKind: collection }
+  projects.members.set: { scope: project, access: owner, field: id, permission: project.owner, resultKind: collection }
+  projects.members.remove: { scope: project, access: owner, field: id, permission: project.owner, resultKind: collection }
+  projects.members.candidates: { scope: project, access: owner, field: id, permission: project.owner, resultKind: collection }
+  admin.audit.list: { scope: server, permission: server.audit.read, resultKind: collection }
+  projects.audit.list: { scope: project, access: owner, field: id, permission: project.owner, resultKind: collection }
+
+# 幂等标注：网络重试安全（flagsB.IDEMPOTENT 由服务端在 RES 上声明；客户端 REQ 不得置位）
 idempotent:
   - projects.list
   - projects.get
@@ -121,3 +206,7 @@ idempotent:
   - admin.sessions.list
   - admin.devices.list
   - admin.invites.list
+  - projects.members.list
+  - projects.members.candidates
+  - admin.audit.list
+  - projects.audit.list

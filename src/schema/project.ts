@@ -17,6 +17,10 @@ export const EntitiesSchema = z.object({
 })
 export type Entities = z.infer<typeof EntitiesSchema>
 
+export const ProjectAccessSchema = z.enum(['owner', 'write', 'read', 'none'])
+/** 工程访问级别：owner（读写+管理）/ write（读写）/ read（只读）/ none（不可进入）。 */
+export type ProjectAccess = z.infer<typeof ProjectAccessSchema>
+
 export const ProjectSchema = z.object({
   formatVersion: z.literal(1),
   id: idSchema,
@@ -27,6 +31,8 @@ export const ProjectSchema = z.object({
   entities: EntitiesSchema,
   assetIndex: z.array(AssetMetaSchema),
   deletedAt: z.string().optional(),
+  /** 服务端按当前登录用户计算的访问级别；旧服务端不返回。 */
+  access: ProjectAccessSchema.optional(),
   ...AuditFields
 })
 export type Project = z.infer<typeof ProjectSchema>
@@ -41,7 +47,9 @@ export const ProjectMetaSchema = z.object({
   createdAt: z.string(),
   updatedAt: z.string(),
   entityCount: z.number().int().nonnegative(),
-  deletedAt: z.string().optional()
+  deletedAt: z.string().optional(),
+  /** 服务端按当前登录用户计算的访问级别；旧服务端不返回。 */
+  access: ProjectAccessSchema.optional()
 })
 export type ProjectMeta = z.infer<typeof ProjectMetaSchema>
 

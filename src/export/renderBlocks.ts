@@ -75,6 +75,15 @@ export function blocksToText(doc: RichDoc, options: RenderOptions = {}): string 
   return lines.join('\n')
 }
 
+/** 链接 scheme 白名单：仅允许 http/https/mailto 与相对地址，其余（javascript:/data:/vbscript: 等）降级为 #。 */
+export function safeLinkHref(raw: unknown): string {
+  const href = String(raw ?? '').trim()
+  if (!href) return '#'
+  if (/^(https?:|mailto:)/i.test(href)) return href
+  if (/^[a-z][a-z0-9+.-]*:/i.test(href)) return '#'
+  return href
+}
+
 function renderMarks(text: string, marks: RichNode['marks'], options: RenderOptions): string {
   let html = escapeHtml(text)
   for (const mark of marks ?? []) {
@@ -85,7 +94,7 @@ function renderMarks(text: string, marks: RichNode['marks'], options: RenderOpti
     else if (type === 'underline') html = `<u>${html}</u>`
     else if (type === 'code') html = `<code>${html}</code>`
     else if (type === 'link') {
-      const href = String(mark.attrs?.href ?? '#')
+      const href = safeLinkHref(mark.attrs?.href)
       html = `<a href="${escapeHtml(href)}" rel="noreferrer">${html}</a>`
     }
   }

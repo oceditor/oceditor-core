@@ -1,5 +1,5 @@
 /** 协议 v2 帧编解码：固定 12 字节头 + 条件 varint 段 + payload/ext。 */
-import { deflateSync, inflateSync } from 'fflate'
+import { Inflate, deflateSync } from 'fflate'
 import {
   COMPRESSION_DEFAULT_MIN_RATIO,
   COMPRESSION_DEFAULT_THRESHOLD,
@@ -45,7 +45,6 @@ export interface FrameFlags {
   hasExt?: boolean
   hasCrc32c?: boolean
   hasStatus?: boolean
-  ackReq?: boolean
   encoding?: Encoding
   compression?: Compression
   idempotent?: boolean
@@ -81,7 +80,6 @@ function flagsOf(frame: Frame): Required<Omit<FrameFlags, 'encoding' | 'compress
     hasExt: flags.hasExt ?? Boolean((frame.ext && frame.ext.byteLength > 0) || (frame.extLen ?? 0) > 0),
     hasCrc32c: flags.hasCrc32c ?? false,
     hasStatus: flags.hasStatus ?? false,
-    ackReq: flags.ackReq ?? false,
     encoding: flags.encoding ?? Encoding.CBOR,
     compression: flags.compression ?? Compression.NONE,
     idempotent: flags.idempotent ?? false
@@ -125,8 +123,13 @@ export function encodeFrame(frame: Frame): Uint8Array {
   if (flags.hasExt) flagsA |= FLAG_A.HAS_EXT
   if (flags.hasCrc32c) flagsA |= FLAG_A.HAS_CRC32C
   if (flags.hasStatus) flagsA |= FLAG_A.HAS_STATUS
-  if (flags.ackReq) flagsA |= FLAG_A.ACK_REQ
 
+  if (flags.encoding !== Encoding.CBOR && flags.encoding !== Encoding.JSON && flags.encoding !== Encoding.RAW) {
+    throw new FrameError(`未知载荷编码：${String(flags.encoding)}`)
+  }
+  if (flags.compression !== Compression.NONE && flags.compression !== Compression.DEFLATE) {
+    throw new FrameError(`未知压缩算法：${String(flags.compression)}`)
+  }
   const flagsB = (flags.encoding & 0b11) | ((flags.compression & 0b11) << 2) | (flags.idempotent ? 0b10000 : 0)
 
   const varints: number[] = [frame.opId ?? 0, frame.reqId ?? 0, frame.corrId ?? 0]
@@ -163,7 +166,20 @@ export function encodeFrame(frame: Frame): Uint8Array {
   return out
 }
 
-export function decodeFrame(data: Uint8Array): Frame {
+export interface DecodeFrameLimits {
+  /** 单帧载荷上限；未传时按帧类型取协议默认（STREAM 为 chunkSize，其余 payloadMaxBytes）。 */
+  payloadMaxBytes?: number
+  /** 扩展段上限；未传取协议默认 maxExtBytes。 */
+  extMaxBytes?: number
+  /** 解压后上限；未传取协议默认 maxInflateBytes。认证前应传 preAuthInflateMaxBytes。 */
+  maxInflateBytes?: number
+  /** 是否允许 JSON 调试编码；默认 false（生产拒绝）。 */
+  allowJson?: boolean
+  /** 是否允许压缩帧；服务端未协商压缩时应传 false。 */
+  allowCompressed?: boolean
+}
+
+export function decodeFrame(data: Uint8Array, limits: DecodeFrameLimits = {}): Frame {
   if (data.byteLength < HEADER_BYTES) throw new FrameError('帧长度不足 12 字节')
   if (data[0] !== FRAME_MAGIC[0] || data[1] !== FRAME_MAGIC[1]) throw new FrameError('magic 不匹配')
   if (data[2] !== PROTOCOL_MAJOR) throw new FrameError(`不支持的协议版本：${data[2]}`)
@@ -171,12 +187,23 @@ export function decodeFrame(data: Uint8Array): Frame {
   if (!Object.values(FrameType).includes(type)) throw new FrameError(`未知帧类型：${type}`)
   const flagsA = data[4] as number
   const flagsB = data[5] as number
-  if ((flagsA & 0b11000000) !== 0) throw new FrameError('flagsA 保留位非 0')
+  // flagsA bit5 为已废弃的 ACK_REQ，按保留位处理必须为 0
+  if ((flagsA & 0b11100000) !== 0) throw new FrameError('flagsA 保留位非 0')
   if ((flagsB & 0b11100000) !== 0) throw new FrameError('flagsB 保留位非 0')
   if (data[6] !== 0 || data[7] !== 0) throw new FrameError('保留字节非 0')
 
   const encoding = (flagsB & 0b11) as Encoding
   const compression = ((flagsB >> 2) & 0b11) as Compression
+  if (encoding !== Encoding.CBOR && encoding !== Encoding.JSON && encoding !== Encoding.RAW) {
+    throw new FrameError(`未知载荷编码：${String(encoding)}`)
+  }
+  if (encoding === Encoding.JSON && !limits.allowJson) throw new FrameError('JSON 编码仅限调试模式使用')
+  if (encoding === Encoding.RAW && type !== FrameType.STREAM && type !== FrameType.EXT) {
+    throw new FrameError('RAW 编码只能用于 STREAM/EXT 帧')
+  }
+  if (compression !== Compression.NONE && compression !== Compression.DEFLATE) {
+    throw new FrameError(`未知压缩算法：${String(compression)}`)
+  }
   const connEpoch = new DataView(data.buffer, data.byteOffset, data.byteLength).getUint32(8, true)
 
   const hasMore = (flagsA & FLAG_A.MORE) !== 0
@@ -184,20 +211,39 @@ export function decodeFrame(data: Uint8Array): Frame {
   const hasExt = (flagsA & FLAG_A.HAS_EXT) !== 0
   const hasCrc32c = (flagsA & FLAG_A.HAS_CRC32C) !== 0
   const hasStatus = (flagsA & FLAG_A.HAS_STATUS) !== 0
-  const ackReq = (flagsA & FLAG_A.ACK_REQ) !== 0
   const idempotent = (flagsB & 0b10000) !== 0
+  const isStream = type === FrameType.STREAM
+
+  if (compressed && limits.allowCompressed === false) throw new FrameError('未协商压缩算法')
+  if (isStream && compressed) throw new FrameError('分片帧不得压缩')
+  if (type === FrameType.REQ && (hasMore || hasStatus)) throw new FrameError('REQ 帧不得置 MORE/HAS_STATUS')
+  if (type === FrameType.RES && hasMore) throw new FrameError('RES 帧不得置 MORE')
+  if (isStream && hasStatus) throw new FrameError('STREAM 帧不得置 HAS_STATUS')
+  if (
+    (type === FrameType.HELLO ||
+      type === FrameType.HELLO_ACK ||
+      type === FrameType.PING ||
+      type === FrameType.PONG ||
+      type === FrameType.BYE) &&
+    (compressed || hasStatus || hasMore)
+  ) {
+    throw new FrameError('握手/心跳/关闭帧不得置 COMPRESSED/HAS_STATUS/MORE')
+  }
 
   let cursor = HEADER_BYTES
   const readVarint = () => {
-    const decoded = decodeUleb128(data, cursor)
-    cursor = decoded.next
-    return decoded.value
+    try {
+      const decoded = decodeUleb128(data, cursor)
+      cursor = decoded.next
+      return decoded.value
+    } catch (error) {
+      throw new FrameError(error instanceof Error ? error.message : 'ULEB128 解析失败')
+    }
   }
 
   const opId = readVarint()
   const reqId = readVarint()
   const corrId = readVarint()
-  const isStream = type === FrameType.STREAM
   const streamId = isStream ? readVarint() : undefined
   const seq = isStream ? readVarint() : undefined
   const statusCode = hasStatus ? readVarint() : undefined
@@ -207,10 +253,17 @@ export function decodeFrame(data: Uint8Array): Frame {
 
   if (compressed && compression === Compression.NONE) throw new FrameError('压缩帧缺少压缩算法')
   if (compressed && uncompressedLen === undefined) throw new FrameError('压缩帧缺少解压后长度')
-  if ((uncompressedLen ?? 0) > PROTOCOL_LIMITS.maxInflateBytes) throw new FrameError('解压后长度超过上限', 'payload_too_large')
-  const payloadLimit = isStream ? PROTOCOL_LIMITS.chunkSize : PROTOCOL_LIMITS.payloadMaxBytes
+  const maxInflate = limits.maxInflateBytes ?? PROTOCOL_LIMITS.maxInflateBytes
+  if ((uncompressedLen ?? 0) > maxInflate) throw new FrameError('解压后长度超过上限', 'payload_too_large')
+  const defaultPayloadLimit = isStream ? PROTOCOL_LIMITS.chunkSize : PROTOCOL_LIMITS.payloadMaxBytes
+  const payloadLimit = Math.min(defaultPayloadLimit, limits.payloadMaxBytes ?? defaultPayloadLimit)
   if (payloadLen > payloadLimit) throw new FrameError('载荷超过上限', 'payload_too_large')
-  if (extLen > PROTOCOL_LIMITS.maxExtBytes) throw new FrameError('扩展段超过上限', 'payload_too_large')
+  const extLimit = Math.min(PROTOCOL_LIMITS.maxExtBytes, limits.extMaxBytes ?? PROTOCOL_LIMITS.maxExtBytes)
+  if (extLen > extLimit) throw new FrameError('扩展段超过上限', 'payload_too_large')
+  if ((limits.payloadMaxBytes ?? Number.POSITIVE_INFINITY) < PROTOCOL_LIMITS.payloadMaxBytes) {
+    // 认证前收紧：payload + ext 合计受同一个总上限约束
+    if (payloadLen + extLen > limits.payloadMaxBytes!) throw new FrameError('载荷超过上限', 'payload_too_large')
+  }
 
   const payloadStart = cursor
   const payloadEnd = payloadStart + payloadLen
@@ -243,7 +296,6 @@ export function decodeFrame(data: Uint8Array): Frame {
       hasExt,
       hasCrc32c,
       hasStatus,
-      ackReq,
       encoding,
       compression,
       idempotent
@@ -262,13 +314,46 @@ export function compressData(algorithm: Compression, data: Uint8Array, level = 6
   throw new UnsupportedCompressionError(algorithm)
 }
 
-export function decompressData(algorithm: Compression, data: Uint8Array, expectedLength: number): Uint8Array {
+export function decompressData(
+  algorithm: Compression,
+  data: Uint8Array,
+  expectedLength: number,
+  maxBytes: number = PROTOCOL_LIMITS.maxInflateBytes
+): Uint8Array {
   if (algorithm !== Compression.DEFLATE) throw new UnsupportedCompressionError(algorithm)
-  const inflated = inflateSync(data)
-  if (inflated.byteLength !== expectedLength) {
-    throw new FrameError(`解压后长度不符：期望 ${expectedLength}，实际 ${inflated.byteLength}`)
+  if (!Number.isSafeInteger(expectedLength) || expectedLength < 0 || expectedLength > maxBytes) {
+    throw new FrameError('解压后长度超过上限', 'payload_too_large')
   }
-  return inflated
+  // 有界流式解压：累计输出超过声明长度立即中止，避免解压炸弹先全量展开再校验
+  const chunks: Uint8Array[] = []
+  let total = 0
+  let failure: FrameError | null = null
+  const inflater = new Inflate()
+  inflater.ondata = (chunk: Uint8Array): void => {
+    if (failure) return
+    total += chunk.byteLength
+    if (total > expectedLength) {
+      failure = new FrameError(`解压后长度超过声明：> ${expectedLength}`)
+      return
+    }
+    if (chunk.byteLength > 0) chunks.push(chunk)
+  }
+  try {
+    inflater.push(data, true)
+  } catch {
+    if (!failure) failure = new FrameError('DEFLATE 解压失败')
+  }
+  if (failure) throw failure
+  if (total !== expectedLength) {
+    throw new FrameError(`解压后长度不符：期望 ${expectedLength}，实际 ${total}`)
+  }
+  const out = new Uint8Array(total)
+  let offset = 0
+  for (const chunk of chunks) {
+    out.set(chunk, offset)
+    offset += chunk.byteLength
+  }
+  return out
 }
 
 export interface CompressOptions {
@@ -292,8 +377,10 @@ export function maybeCompress(frame: Frame, options: CompressOptions = {}): Fram
   raw.set(payload, 0)
   raw.set(ext, payload.byteLength)
   if (raw.byteLength < threshold) return frame
+  // compMinRatio 语义：压缩后长度相对原文的最大百分比；服务端/客户端统一夹到 [10,100]，不再接受“压胀”帧
+  const effectiveMinRatio = Math.max(10, Math.min(100, minRatio))
   const compressed = compressData(algorithm, raw, options.level)
-  if (compressed.byteLength * 100 > raw.byteLength * minRatio) return frame
+  if (compressed.byteLength * 100 > raw.byteLength * effectiveMinRatio) return frame
   const extLen = ext.byteLength
   return {
     ...frame,

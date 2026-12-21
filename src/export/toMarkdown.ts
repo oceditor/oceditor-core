@@ -3,11 +3,17 @@ import { formatEventDate } from '../services/timeline'
 import { withoutTrashed } from '../services/trash'
 import { blocksToMarkdown } from './renderBlocks'
 
+const WINDOWS_RESERVED_NAME = /^(con|prn|aux|nul|com[1-9]|lpt[1-9])(\..*)?$/i
+
 export function safeFileName(input: string, fallback = '未命名'): string {
-  const name = input
+  let name = input
     .replace(/[\\/:*?"<>|]/g, '_')
+    .replace(/[\u0000-\u001f\u007f]/g, '')
     .replace(/\s+/g, ' ')
     .trim()
+    .replace(/[. ]+$/g, '')
+  if (!name || name === '.' || name === '..' || /^\.+$/.test(name)) return fallback
+  if (WINDOWS_RESERVED_NAME.test(name)) name = `_${name}`
   return name || fallback
 }
 

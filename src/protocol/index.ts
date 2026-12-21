@@ -76,7 +76,13 @@ export const REPO_OPS = [
   'admin.devices.revoke',
   'admin.invites.list',
   'admin.invites.create',
-  'admin.invites.revoke'
+  'admin.invites.revoke',
+  'projects.members.list',
+  'projects.members.set',
+  'projects.members.remove',
+  'projects.members.candidates',
+  'admin.audit.list',
+  'projects.audit.list'
 ] as const
 
 export type OpName = (typeof REPO_OPS)[number]
@@ -171,6 +177,16 @@ export interface MaintenanceRepairResult {
 
 export type ExportFormat = 'oce' | 'json' | 'md' | 'html'
 
+/** 审计日志查询过滤条件（服务器级与工程级共用）。 */
+export interface AuditFilterPayload {
+  limit?: number
+  before?: string
+  projectId?: string
+  userId?: string
+  action?: string
+  result?: string
+}
+
 export interface OpPayloadMap {
   'projects.list': { trash?: boolean }
   'projects.create': { name?: string; description?: string; project?: Project }
@@ -231,6 +247,12 @@ export interface OpPayloadMap {
   'admin.invites.list': Record<string, never>
   'admin.invites.create': { role: string; ttlHours?: number }
   'admin.invites.revoke': { id: string }
+  'projects.members.list': { id: string }
+  'projects.members.set': { id: string; userId: string; access: 'read' | 'write' | 'owner' }
+  'projects.members.remove': { id: string; userId: string }
+  'projects.members.candidates': { id: string }
+  'admin.audit.list': AuditFilterPayload
+  'projects.audit.list': AuditFilterPayload & { id: string }
 }
 
 export interface OpResultMap {
@@ -287,6 +309,12 @@ export interface OpResultMap {
   'admin.invites.list': { invites: Array<Record<string, unknown>> }
   'admin.invites.create': { invite: Record<string, unknown>; token: string }
   'admin.invites.revoke': null
+  'projects.members.list': { members: Array<Record<string, unknown>> }
+  'projects.members.set': { members: Array<Record<string, unknown>> }
+  'projects.members.remove': { members: Array<Record<string, unknown>> }
+  'projects.members.candidates': { users: Array<Record<string, unknown>> }
+  'admin.audit.list': { logs: Array<Record<string, unknown>>; hasMore: boolean }
+  'projects.audit.list': { logs: Array<Record<string, unknown>>; hasMore: boolean }
 }
 
 export type RequestOpName = Exclude<OpName, BinaryOpName | UploadOpName>

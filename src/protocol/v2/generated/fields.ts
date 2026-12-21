@@ -281,7 +281,14 @@ export const FIELD_IDS: Record<string, number> = {
   "newPassword": 297,
   "ttlHours": 298,
   "active": 299,
-  "userCount": 300
+  "userCount": 300,
+  "access": 301,
+  "members": 302,
+  "target": 303,
+  "result": 304,
+  "ip": 305,
+  "logs": 306,
+  "idempotencyKey": 307
 }
 export const FIELD_NAMES: Record<number, string> = {
   1: "id",
@@ -560,5 +567,12 @@ export const FIELD_NAMES: Record<number, string> = {
   297: "newPassword",
   298: "ttlHours",
   299: "active",
-  300: "userCount"
+  300: "userCount",
+  301: "access",
+  302: "members",
+  303: "target",
+  304: "result",
+  305: "ip",
+  306: "logs",
+  307: "idempotencyKey"
 }

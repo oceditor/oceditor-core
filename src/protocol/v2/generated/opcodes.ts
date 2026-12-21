@@ -40,16 +40,14 @@ export const FLAG_A_BIT = {
   COMPRESSED: 1,
   HAS_EXT: 2,
   HAS_CRC32C: 3,
-  HAS_STATUS: 4,
-  ACK_REQ: 5
+  HAS_STATUS: 4
 } as const
 export const FLAG_A = {
   MORE: 1 << FLAG_A_BIT.MORE,
   COMPRESSED: 1 << FLAG_A_BIT.COMPRESSED,
   HAS_EXT: 1 << FLAG_A_BIT.HAS_EXT,
   HAS_CRC32C: 1 << FLAG_A_BIT.HAS_CRC32C,
-  HAS_STATUS: 1 << FLAG_A_BIT.HAS_STATUS,
-  ACK_REQ: 1 << FLAG_A_BIT.ACK_REQ
+  HAS_STATUS: 1 << FLAG_A_BIT.HAS_STATUS
 } as const
 
 export const Encoding = {
@@ -67,7 +65,7 @@ export const Compression = {
 export type Compression = (typeof Compression)[keyof typeof Compression]
 
 export const COMPRESSION_DEFAULT_THRESHOLD = 1024
-export const COMPRESSION_DEFAULT_MIN_RATIO = 115
+export const COMPRESSION_DEFAULT_MIN_RATIO = 87
 
 export const PROTOCOL_LIMITS = {
   maxFrameBytes: 1048576,
@@ -79,7 +77,18 @@ export const PROTOCOL_LIMITS = {
   idleTimeoutMs: 60000,
   heartbeatMs: 20000,
   payloadMaxBytes: 8388608,
-  maxExtBytes: 1048576
+  maxExtBytes: 1048576,
+  maxVarintBytes: 5,
+  maxVarintValue: 4294967295,
+  preAuthPayloadMaxBytes: 65536,
+  preAuthInflateMaxBytes: 262144,
+  maxCborDepth: 64,
+  maxCborContainerItems: 65536,
+  maxCborStringBytes: 8388608,
+  maxExportBytes: 268435456,
+  streamIdleTimeoutMs: 15000,
+  streamMaxDurationMs: 600000,
+  idempotencyTtlHours: 24
 } as const
 
 export const CLOSE_CODES = {
@@ -90,7 +99,7 @@ export const CLOSE_CODES = {
   SERVER_SHUTDOWN: 4409
 } as const
 
-export type OpName = "projects.list" | "projects.create" | "projects.get" | "projects.rename" | "projects.delete" | "projects.restore" | "settings.update" | "commit.create" | "history.list" | "history.get" | "branches.list" | "branches.create" | "branches.update" | "branches.delete" | "branches.switch" | "searchCache.read" | "searchCache.write" | "backups.list" | "backups.create" | "backups.delete" | "backups.restore" | "snapshots.list" | "snapshots.create" | "snapshots.get" | "snapshots.restore" | "assets.upload" | "assets.download" | "assets.delete" | "export.download" | "import.upload" | "maintenance.report" | "maintenance.repair" | "auth.login" | "auth.logout" | "auth.whoami" | "auth.bootstrap" | "admin.status" | "admin.users.list" | "admin.users.create" | "admin.users.update" | "admin.users.delete" | "admin.users.setPassword" | "admin.roles.list" | "admin.roles.create" | "admin.roles.update" | "admin.roles.delete" | "admin.permissions.list" | "admin.permissions.create" | "admin.permissions.update" | "admin.permissions.delete" | "admin.sessions.list" | "admin.sessions.revoke" | "admin.devices.list" | "admin.devices.revoke" | "admin.invites.list" | "admin.invites.create" | "admin.invites.revoke"
+export type OpName = "projects.list" | "projects.create" | "projects.get" | "projects.rename" | "projects.delete" | "projects.restore" | "settings.update" | "commit.create" | "history.list" | "history.get" | "branches.list" | "branches.create" | "branches.update" | "branches.delete" | "branches.switch" | "searchCache.read" | "searchCache.write" | "backups.list" | "backups.create" | "backups.delete" | "backups.restore" | "snapshots.list" | "snapshots.create" | "snapshots.get" | "snapshots.restore" | "assets.upload" | "assets.download" | "assets.delete" | "export.download" | "import.upload" | "maintenance.report" | "maintenance.repair" | "auth.login" | "auth.logout" | "auth.whoami" | "auth.bootstrap" | "admin.status" | "admin.users.list" | "admin.users.create" | "admin.users.update" | "admin.users.delete" | "admin.users.setPassword" | "admin.roles.list" | "admin.roles.create" | "admin.roles.update" | "admin.roles.delete" | "admin.permissions.list" | "admin.permissions.create" | "admin.permissions.update" | "admin.permissions.delete" | "admin.sessions.list" | "admin.sessions.revoke" | "admin.devices.list" | "admin.devices.revoke" | "admin.invites.list" | "admin.invites.create" | "admin.invites.revoke" | "projects.members.list" | "projects.members.set" | "projects.members.remove" | "projects.members.candidates" | "admin.audit.list" | "projects.audit.list"
 export const OP_IDS: Record<OpName, number> = {
   "projects.list": 1,
   "projects.create": 2,
@@ -148,7 +157,13 @@ export const OP_IDS: Record<OpName, number> = {
   "admin.devices.revoke": 54,
   "admin.invites.list": 55,
   "admin.invites.create": 56,
-  "admin.invites.revoke": 57
+  "admin.invites.revoke": 57,
+  "projects.members.list": 58,
+  "projects.members.set": 59,
+  "projects.members.remove": 60,
+  "projects.members.candidates": 61,
+  "admin.audit.list": 62,
+  "projects.audit.list": 63
 }
 export const OP_NAMES: Record<number, OpName> = {
   1: "projects.list",
@@ -207,7 +222,13 @@ export const OP_NAMES: Record<number, OpName> = {
   54: "admin.devices.revoke",
   55: "admin.invites.list",
   56: "admin.invites.create",
-  57: "admin.invites.revoke"
+  57: "admin.invites.revoke",
+  58: "projects.members.list",
+  59: "projects.members.set",
+  60: "projects.members.remove",
+  61: "projects.members.candidates",
+  62: "admin.audit.list",
+  63: "projects.audit.list"
 }
 export const OP_FORMS: Partial<Record<OpName, 'upload' | 'download'>> = {
   "assets.upload": "upload",
@@ -215,11 +236,314 @@ export const OP_FORMS: Partial<Record<OpName, 'upload' | 'download'>> = {
   "export.download": "download",
   "import.upload": "upload"
 }
-export const READ_ONLY_OPS: readonly number[] = [1, 3, 9, 10, 11, 16, 18, 22, 24, 27, 29, 31, 37, 38, 43, 47, 51, 53, 55]
-export const IDEMPOTENT_OPS: readonly number[] = [1, 3, 9, 10, 11, 16, 18, 22, 24, 27, 29, 31, 37, 38, 43, 47, 51, 53, 55]
+export const READ_ONLY_OPS: readonly number[] = [35, 1, 3, 9, 10, 11, 16, 18, 22, 24, 27, 29, 31, 37, 38, 43, 47, 51, 53, 55, 58, 61, 62, 63]
+export const IDEMPOTENT_OPS: readonly number[] = [1, 3, 9, 10, 11, 16, 18, 22, 24, 27, 29, 31, 37, 38, 43, 47, 51, 53, 55, 58, 61, 62, 63]
 export const MOD_OP_FLAG = 2147483648
 export const MOD_LOCAL_MASK = 65535
 export const MOD_INDEX_SHIFT = 16
+
+export type OpScope = 'global' | 'project' | 'server' | 'auth'
+export type ProjectAccessLevel = 'read' | 'write' | 'owner'
+export interface OpMeta {
+  scope: OpScope
+  permission?: string
+  access?: ProjectAccessLevel
+  field?: string
+  grant?: string
+  resultKind?: string
+}
+export const OP_META: Partial<Record<number, OpMeta>> = {
+  1: {"scope":"global","permission":"project.list","resultKind":"collection"},
+  2: {"scope":"global","permission":"project.create","resultKind":"single"},
+  3: {"scope":"project","access":"read","field":"id","permission":"project.read","resultKind":"single"},
+  4: {"scope":"project","access":"write","field":"id","permission":"project.write","resultKind":"single"},
+  5: {"scope":"project","access":"owner","field":"id","permission":"project.owner","resultKind":"scalar"},
+  6: {"scope":"project","access":"owner","field":"id","permission":"project.owner","resultKind":"scalar"},
+  7: {"scope":"project","access":"write","field":"id","permission":"project.write","resultKind":"single"},
+  8: {"scope":"project","access":"write","field":"id","permission":"project.write","resultKind":"single"},
+  9: {"scope":"project","access":"read","field":"id","permission":"project.read","resultKind":"collection"},
+  10: {"scope":"project","access":"read","field":"id","permission":"project.read","resultKind":"single"},
+  11: {"scope":"project","access":"read","field":"id","permission":"project.read","resultKind":"collection"},
+  12: {"scope":"project","access":"write","field":"id","permission":"project.write","resultKind":"single"},
+  13: {"scope":"project","access":"write","field":"id","permission":"project.write","resultKind":"single"},
+  14: {"scope":"project","access":"write","field":"id","permission":"project.write","resultKind":"scalar"},
+  15: {"scope":"project","access":"write","field":"id","permission":"project.write","resultKind":"single"},
+  16: {"scope":"project","access":"read","field":"id","permission":"project.read","resultKind":"single"},
+  17: {"scope":"project","access":"write","field":"record.projectId","permission":"project.write","resultKind":"scalar"},
+  18: {"scope":"server","permission":"server.backups.read","resultKind":"collection"},
+  19: {"scope":"server","permission":"server.backups.write","resultKind":"single"},
+  20: {"scope":"server","permission":"server.backups.write","resultKind":"scalar"},
+  21: {"scope":"server","permission":"server.backups.restore","grant":"backup.all","resultKind":"single"},
+  22: {"scope":"project","access":"read","field":"id","permission":"project.read","resultKind":"collection"},
+  23: {"scope":"project","access":"write","field":"id","permission":"project.write","resultKind":"single"},
+  24: {"scope":"project","access":"read","field":"id","permission":"project.read","resultKind":"single"},
+  25: {"scope":"project","access":"write","field":"id","permission":"project.write","resultKind":"single"},
+  26: {"scope":"project","access":"write","field":"projectId","permission":"project.write","resultKind":"stream"},
+  27: {"scope":"project","access":"read","field":"projectId","permission":"project.read","resultKind":"stream"},
+  28: {"scope":"project","access":"write","field":"projectId","permission":"project.write","resultKind":"scalar"},
+  29: {"scope":"project","access":"read","field":"projectId","permission":"project.read","resultKind":"stream"},
+  30: {"scope":"project","access":"write","field":"projectId","permission":"project.import","resultKind":"stream"},
+  31: {"scope":"global","permission":"server.maintenance.run","resultKind":"collection"},
+  32: {"scope":"project","access":"write","field":"projectId","permission":"server.maintenance.run","resultKind":"single"},
+  33: {"scope":"auth","permission":"auth.login","resultKind":"single"},
+  34: {"scope":"auth","permission":"auth.self","resultKind":"scalar"},
+  35: {"scope":"auth","permission":"auth.self","resultKind":"single"},
+  36: {"scope":"auth","permission":"auth.bootstrap","resultKind":"single"},
+  37: {"scope":"server","permission":"server.status.read","resultKind":"single"},
+  38: {"scope":"server","permission":"server.users.read","resultKind":"collection"},
+  39: {"scope":"server","permission":"server.users.create","grant":"user.role","resultKind":"single"},
+  40: {"scope":"server","permission":"server.users.update","grant":"user.role","resultKind":"single"},
+  41: {"scope":"server","permission":"server.users.delete","grant":"user.existing","resultKind":"scalar"},
+  42: {"scope":"server","permission":"server.users.password","grant":"user.existing","resultKind":"scalar"},
+  43: {"scope":"server","permission":"server.roles.read","resultKind":"collection"},
+  44: {"scope":"server","permission":"server.roles.create","grant":"role.permissions","resultKind":"single"},
+  45: {"scope":"server","permission":"server.roles.update","grant":"role.permissions","resultKind":"single"},
+  46: {"scope":"server","permission":"server.roles.delete","grant":"role.permissions","resultKind":"scalar"},
+  47: {"scope":"server","permission":"server.permissions.read","resultKind":"collection"},
+  48: {"scope":"server","permission":"server.permissions.create","resultKind":"single"},
+  49: {"scope":"server","permission":"server.permissions.update","resultKind":"single"},
+  50: {"scope":"server","permission":"server.permissions.delete","resultKind":"scalar"},
+  51: {"scope":"server","permission":"server.sessions.read","resultKind":"collection"},
+  52: {"scope":"server","permission":"server.sessions.revoke","grant":"user.existing","resultKind":"scalar"},
+  53: {"scope":"server","permission":"server.devices.read","resultKind":"collection"},
+  54: {"scope":"server","permission":"server.devices.revoke","grant":"user.existing","resultKind":"scalar"},
+  55: {"scope":"server","permission":"server.invites.read","resultKind":"collection"},
+  56: {"scope":"server","permission":"server.invites.create","grant":"invite.role","resultKind":"single"},
+  57: {"scope":"server","permission":"server.invites.revoke","grant":"invite.role","resultKind":"scalar"},
+  58: {"scope":"project","access":"read","field":"id","permission":"project.read","resultKind":"collection"},
+  59: {"scope":"project","access":"owner","field":"id","permission":"project.owner","resultKind":"collection"},
+  60: {"scope":"project","access":"owner","field":"id","permission":"project.owner","resultKind":"collection"},
+  61: {"scope":"project","access":"owner","field":"id","permission":"project.owner","resultKind":"collection"},
+  62: {"scope":"server","permission":"server.audit.read","resultKind":"collection"},
+  63: {"scope":"project","access":"owner","field":"id","permission":"project.owner","resultKind":"collection"}
+}
+export const OP_PERMISSIONS: Record<number, string> = {
+  1: "project.list",
+  2: "project.create",
+  3: "project.read",
+  4: "project.write",
+  5: "project.owner",
+  6: "project.owner",
+  7: "project.write",
+  8: "project.write",
+  9: "project.read",
+  10: "project.read",
+  11: "project.read",
+  12: "project.write",
+  13: "project.write",
+  14: "project.write",
+  15: "project.write",
+  16: "project.read",
+  17: "project.write",
+  18: "server.backups.read",
+  19: "server.backups.write",
+  20: "server.backups.write",
+  21: "server.backups.restore",
+  22: "project.read",
+  23: "project.write",
+  24: "project.read",
+  25: "project.write",
+  26: "project.write",
+  27: "project.read",
+  28: "project.write",
+  29: "project.read",
+  30: "project.import",
+  31: "server.maintenance.run",
+  32: "server.maintenance.run",
+  33: "auth.login",
+  34: "auth.self",
+  35: "auth.self",
+  36: "auth.bootstrap",
+  37: "server.status.read",
+  38: "server.users.read",
+  39: "server.users.create",
+  40: "server.users.update",
+  41: "server.users.delete",
+  42: "server.users.password",
+  43: "server.roles.read",
+  44: "server.roles.create",
+  45: "server.roles.update",
+  46: "server.roles.delete",
+  47: "server.permissions.read",
+  48: "server.permissions.create",
+  49: "server.permissions.update",
+  50: "server.permissions.delete",
+  51: "server.sessions.read",
+  52: "server.sessions.revoke",
+  53: "server.devices.read",
+  54: "server.devices.revoke",
+  55: "server.invites.read",
+  56: "server.invites.create",
+  57: "server.invites.revoke",
+  58: "project.read",
+  59: "project.owner",
+  60: "project.owner",
+  61: "project.owner",
+  62: "server.audit.read",
+  63: "project.owner"
+}
+export const OP_PROJECT_GUARDS: Record<number, { access: ProjectAccessLevel; field: string }> = {
+  3: { access: "read", field: "id" },
+  4: { access: "write", field: "id" },
+  5: { access: "owner", field: "id" },
+  6: { access: "owner", field: "id" },
+  7: { access: "write", field: "id" },
+  8: { access: "write", field: "id" },
+  9: { access: "read", field: "id" },
+  10: { access: "read", field: "id" },
+  11: { access: "read", field: "id" },
+  12: { access: "write", field: "id" },
+  13: { access: "write", field: "id" },
+  14: { access: "write", field: "id" },
+  15: { access: "write", field: "id" },
+  16: { access: "read", field: "id" },
+  17: { access: "write", field: "record.projectId" },
+  22: { access: "read", field: "id" },
+  23: { access: "write", field: "id" },
+  24: { access: "read", field: "id" },
+  25: { access: "write", field: "id" },
+  26: { access: "write", field: "projectId" },
+  27: { access: "read", field: "projectId" },
+  28: { access: "write", field: "projectId" },
+  29: { access: "read", field: "projectId" },
+  30: { access: "write", field: "projectId" },
+  32: { access: "write", field: "projectId" },
+  58: { access: "read", field: "id" },
+  59: { access: "owner", field: "id" },
+  60: { access: "owner", field: "id" },
+  61: { access: "owner", field: "id" },
+  63: { access: "owner", field: "id" }
+}
+export const OP_GRANTS: Record<number, string> = {
+  1: "none",
+  2: "none",
+  3: "none",
+  4: "none",
+  5: "none",
+  6: "none",
+  7: "none",
+  8: "none",
+  9: "none",
+  10: "none",
+  11: "none",
+  12: "none",
+  13: "none",
+  14: "none",
+  15: "none",
+  16: "none",
+  17: "none",
+  18: "none",
+  19: "none",
+  20: "none",
+  21: "backup.all",
+  22: "none",
+  23: "none",
+  24: "none",
+  25: "none",
+  26: "none",
+  27: "none",
+  28: "none",
+  29: "none",
+  30: "none",
+  31: "none",
+  32: "none",
+  33: "none",
+  34: "none",
+  35: "none",
+  36: "none",
+  37: "none",
+  38: "none",
+  39: "user.role",
+  40: "user.role",
+  41: "user.existing",
+  42: "user.existing",
+  43: "none",
+  44: "role.permissions",
+  45: "role.permissions",
+  46: "role.permissions",
+  47: "none",
+  48: "none",
+  49: "none",
+  50: "none",
+  51: "none",
+  52: "user.existing",
+  53: "none",
+  54: "user.existing",
+  55: "none",
+  56: "invite.role",
+  57: "invite.role",
+  58: "none",
+  59: "none",
+  60: "none",
+  61: "none",
+  62: "none",
+  63: "none"
+}
+export const OP_RESULT_KINDS: Record<number, string> = {
+  1: "collection",
+  2: "single",
+  3: "single",
+  4: "single",
+  5: "scalar",
+  6: "scalar",
+  7: "single",
+  8: "single",
+  9: "collection",
+  10: "single",
+  11: "collection",
+  12: "single",
+  13: "single",
+  14: "scalar",
+  15: "single",
+  16: "single",
+  17: "scalar",
+  18: "collection",
+  19: "single",
+  20: "scalar",
+  21: "single",
+  22: "collection",
+  23: "single",
+  24: "single",
+  25: "single",
+  26: "stream",
+  27: "stream",
+  28: "scalar",
+  29: "stream",
+  30: "stream",
+  31: "collection",
+  32: "single",
+  33: "single",
+  34: "scalar",
+  35: "single",
+  36: "single",
+  37: "single",
+  38: "collection",
+  39: "single",
+  40: "single",
+  41: "scalar",
+  42: "scalar",
+  43: "collection",
+  44: "single",
+  45: "single",
+  46: "scalar",
+  47: "collection",
+  48: "single",
+  49: "single",
+  50: "scalar",
+  51: "collection",
+  52: "scalar",
+  53: "collection",
+  54: "scalar",
+  55: "collection",
+  56: "single",
+  57: "scalar",
+  58: "collection",
+  59: "collection",
+  60: "collection",
+  61: "collection",
+  62: "collection",
+  63: "collection"
+}
 
 export type ErrorCode = "unauthorized" | "invalid_frame" | "unknown_op" | "invalid_request" | "invalid_kind" | "invalid_entity" | "invalid_delete" | "invalid_settings" | "invalid_project" | "invalid_commit_meta" | "project_exists" | "confirm_required" | "not_found" | "invalid_branch" | "invalid_search_cache" | "restore_failed" | "invalid_format" | "unsupported_media_type" | "asset_too_large" | "invalid_upload" | "payload_too_large" | "revision_conflict" | "asset_in_use" | "invalid_package" | "internal_error" | "forbidden" | "session_expired" | "invite_invalid" | "role_invalid" | "rate_limited" | "device_revoked"
 export const ERROR_IDS: Record<ErrorCode, number> = {

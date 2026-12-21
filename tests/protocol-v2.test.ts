@@ -8,8 +8,16 @@ import {
   ERROR_IDS,
   FrameError,
   FrameType,
+  MOD_API_OPS,
   OP_IDS,
+  OP_META,
+  OP_PERMISSIONS,
+  OP_PROJECT_GUARDS,
+  PROTOCOL_LIMITS,
   PROTOCOL_MAJOR,
+  READ_ONLY_OPS,
+  compressData,
+  decompressData,
   WS_PATH_V2,
   WS_SUBPROTOCOL_V2,
   crc32c,
@@ -115,6 +123,14 @@ describe('ULEB128', () => {
     expect(() => encodeUleb128(-1)).toThrow()
     expect(() => encodeUleb128(1.5)).toThrow()
   })
+
+  it('限制 5 字节与 32 位上限（防溢出与超长 varint）', () => {
+    expect(() => encodeUleb128(0x100000000)).toThrow()
+    // 取值超过 2^32-1（第 5 字节高位继续置位产生溢出）
+    expect(() => decodeUleb128(bytesOf('ffffffff7f'), 0)).toThrow()
+    // 超过 5 字节的 varint
+    expect(() => decodeUleb128(bytesOf('808080808001'), 0)).toThrow()
+  })
 })
 
 describe('CBOR 字段字典', () => {
@@ -152,6 +168,23 @@ describe('CBOR 字段字典', () => {
   it('拒绝不定长 CBOR 与截断数据', () => {
     expect(() => decodeCbor(bytesOf('9f01'))).toThrow(CborError)
     expect(() => decodeCbor(bytesOf('a1'))).toThrow(CborError)
+  })
+
+  it('限制容器元素数与字符串长度', () => {
+    // 数组声明 70000 个元素（> maxCborContainerItems 65536），应在展开前拒绝
+    expect(() => decodeCbor(bytesOf('9a0001117001'))).toThrow(CborError)
+    // 文本声明 8 MiB + 1 字节，应在分配/读取前拒绝
+    expect(() => decodeCbor(bytesOf('7a00800001'))).toThrow(CborError)
+    expect(() =>
+      encodeCbor(Array.from({ length: PROTOCOL_LIMITS.maxCborContainerItems + 1 }, () => 0))
+    ).toThrow(CborError)
+  })
+
+  it('字符串键不污染原型', () => {
+    // {"__proto__": 1}
+    const decoded = decodeCbor(bytesOf('a1695f5f70726f746f5f5f01')) as Record<string, unknown>
+    expect(Object.getPrototypeOf(decoded)).toBe(Object.prototype)
+    expect(Object.prototype.hasOwnProperty.call(decoded, '__proto__')).toBe(true)
   })
 })
 
@@ -241,8 +274,97 @@ describe('帧编解码', () => {
 
   it('小载荷不压缩', () => {
     const frame = requestFrame('projects.list', 3, { trash: false })
-    const result = maybeCompress(frame, { algorithm: Compression.DEFLATE, threshold: 1024, minRatio: 115 })
+    const result = maybeCompress(frame, { algorithm: Compression.DEFLATE, threshold: 1024, minRatio: 87 })
     expect(result.flags?.compressed ?? false).toBe(false)
+  })
+
+  it('压缩阈值不把 minRatio 当成允许压胀（旧 115 被夹到 100）', () => {
+    // 伪随机字节几乎不可压缩，DEFLATE 后长度会略大于原文
+    const bytes = new Uint8Array(2048)
+    let state = 0x12345678
+    for (let index = 0; index < bytes.byteLength; index += 1) {
+      state = (state * 1664525 + 1013904223) >>> 0
+      bytes[index] = (state >>> 24) & 0xff
+    }
+    const frame: Frame = {
+      type: FrameType.RES,
+      connEpoch: 1,
+      reqId: 2,
+      flags: { encoding: Encoding.RAW },
+      payload: bytes
+    }
+    const result = maybeCompress(frame, { algorithm: Compression.DEFLATE, threshold: 1, minRatio: 115 })
+    expect(result.flags?.compressed ?? false).toBe(false)
+  })
+
+  it('解压流式有界：超过声明长度立即失败', () => {
+    const raw = new Uint8Array(10000).fill(65)
+    const compressed = compressData(Compression.DEFLATE, raw)
+    expect(() => decompressData(Compression.DEFLATE, compressed, 10)).toThrow(FrameError)
+    expect(hexOf(decompressData(Compression.DEFLATE, compressed, raw.byteLength))).toBe(hexOf(raw))
+  })
+
+  it('拒绝 JSON 编码（非调试）、未协商压缩与认证前超大载荷', () => {
+    const jsonFrame: Frame = {
+      type: FrameType.RES,
+      connEpoch: 1,
+      reqId: 1,
+      flags: { encoding: Encoding.JSON },
+      payload: new TextEncoder().encode('{"ok":true}')
+    }
+    const jsonBytes = encodeFrame(jsonFrame)
+    expect(() => decodeFrame(jsonBytes)).toThrow(FrameError)
+    expect(() => decodeFrame(jsonBytes, { allowJson: true })).not.toThrow()
+
+    const compressed = maybeCompress(requestFrame('commit.create', 2, { text: 'x'.repeat(2048) }), {
+      algorithm: Compression.DEFLATE,
+      threshold: 1,
+      minRatio: 100
+    })
+    expect(compressed.flags?.compressed).toBe(true)
+    expect(() => decodeFrame(encodeFrame(compressed), { allowCompressed: false })).toThrow(FrameError)
+
+    const bigPayload = new Uint8Array(PROTOCOL_LIMITS.preAuthPayloadMaxBytes + 1)
+    const bigFrame: Frame = {
+      type: FrameType.RES,
+      connEpoch: 1,
+      reqId: 1,
+      flags: { encoding: Encoding.RAW },
+      payload: bigPayload
+    }
+    // RES 默认 8 MiB 上限可解码；认证前限制下必须拒绝
+    expect(() => decodeFrame(encodeFrame(bigFrame), { payloadMaxBytes: PROTOCOL_LIMITS.preAuthPayloadMaxBytes })).toThrow(FrameError)
+  })
+
+  it('flagsA bit5 已废弃为保留位', () => {
+    const bytes = encodeFrame(requestFrame('projects.list', 1, {}))
+    const bad = bytes.slice()
+    bad[4] = (bad[4] as number) | 0b00100000
+    expect(() => decodeFrame(bad)).toThrow(FrameError)
+  })
+
+  it('opMeta 全量声明、权限映射与模组白名单不含管理/运维 op', () => {
+    expect(new Set(READ_ONLY_OPS).size).toBe(READ_ONLY_OPS.length)
+    for (const name of Object.keys(OP_IDS) as Array<keyof typeof OP_IDS>) {
+      const id = OP_IDS[name]
+      const meta = OP_META[id]
+      expect(meta?.scope, `${name} 缺少 opMeta.scope 声明`).toBeTruthy()
+      if (meta?.scope === 'project') {
+        expect(OP_PROJECT_GUARDS[id], `${name} 缺少工程守卫`).toBeTruthy()
+      }
+      if (meta?.scope === 'server') {
+        expect(OP_PERMISSIONS[id], `${name} 缺少权限声明`).toBeTruthy()
+      }
+      if (name.startsWith('auth.')) expect(meta?.scope).toBe('auth')
+    }
+    for (const permission of Object.values(OP_PERMISSIONS)) {
+      expect(/^(server|project|auth)\./.test(permission)).toBe(true)
+    }
+    for (const op of Object.values(MOD_API_OPS)) {
+      expect(op.startsWith('admin.')).toBe(false)
+      expect(op.startsWith('backups.')).toBe(false)
+      expect(op.startsWith('maintenance.')).toBe(false)
+    }
   })
 
   it('模组 op 使用高位置位编址', () => {

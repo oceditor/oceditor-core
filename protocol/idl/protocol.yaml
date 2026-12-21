@@ -23,8 +23,20 @@ limits:
   handshakeTimeoutMs: 10000
   idleTimeoutMs: 60000
   heartbeatMs: 20000
-  payloadMaxBytes: 8388608 # 单次请求/响应载荷上限
+  payloadMaxBytes: 8388608 # 单次请求/响应载荷上限（已认证）
   maxExtBytes: 1048576
+  # 2026-12 安全加固：解析层硬上限
+  maxVarintBytes: 5 # ULEB128 最多 5 字节
+  maxVarintValue: 4294967295 # 且取值 <= 2^32-1
+  preAuthPayloadMaxBytes: 65536 # 认证前单帧载荷/扩展段总上限 64 KiB
+  preAuthInflateMaxBytes: 262144 # 认证前解压后上限 256 KiB
+  maxCborDepth: 64 # CBOR 嵌套深度上限
+  maxCborContainerItems: 65536 # 单个 CBOR 数组/映射元素数上限
+  maxCborStringBytes: 8388608 # 单个 CBOR 文本/字节串上限（与载荷上限对齐）
+  maxExportBytes: 268435456 # 导出下载总字节上限 256 MiB
+  streamIdleTimeoutMs: 15000 # 上传流帧间最大间隔
+  streamMaxDurationMs: 600000 # 单个上传流最大持续时间
+  idempotencyTtlHours: 24 # 非幂等 op 的幂等键结果保留窗口
 
 frameTypes:
   HELLO: 1
@@ -38,14 +50,13 @@ frameTypes:
   BYE: 9
   EXT: 10
 
-# flagsA（第 4 字节）
+# flagsA（第 4 字节）。位 5 已废弃为保留位，编码必须为 0，解码见 1 即 invalid_frame。
 flagsA:
   MORE: 0 # 还有后续分片
   COMPRESSED: 1 # payload+ext 已压缩
   HAS_EXT: 2
   HAS_CRC32C: 3
   HAS_STATUS: 4 # 固定状态码存在（RES 失败时必开）
-  ACK_REQ: 5
 
 # flagsB（第 5 字节）：低 2 位编码、次 2 位压缩
 encodings:
@@ -58,8 +69,8 @@ compression:
   ZSTD: 1 # 保留；宿主未实现时不得在握手中声明
   DEFLATE: 2 # RFC1951 raw deflate，三端默认实现
   defaultThresholdBytes: 1024
-  defaultMinRatioPercent: 115 # compressedLen * 100 <= payloadLen * 115 才值得压
-  # 说明：阈值与比率都只是建议值，由 HELLO_ACK 最终确定
+  defaultMinRatioPercent: 87 # 压缩后相对原文最大百分比：compressedLen * 100 <= payloadLen * compMinRatio 才允许压缩；纳商值夹到 [10,100]
+  # 说明：阈值与比率由 HELLO_ACK 最终确定；服务端必须把 compMinRatio 夹到 [10,100]
 
 # 关闭码（WebSocket close code）
 closeCodes:

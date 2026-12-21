@@ -34,7 +34,8 @@ domains:
   modData: 12
 
 apis:
-  # repo.read —— 只读，等价于 readOnly op 集合
+  # repo.read —— 只读能力，按下列显式逐 API 白名单授权（不等价于 ops.yaml 的 readOnly 集合，
+  # 绝不允许凭此域放行 admin.* / backups.* / maintenance.* / auth.* 等管理或运维 op）。
   repo.listProjects: { domain: repoRead, method: 1, maps: projects.list }
   repo.getProject: { domain: repoRead, method: 2, maps: projects.get }
   repo.listHistory: { domain: repoRead, method: 3, maps: history.list }
@@ -43,7 +44,7 @@ apis:
   repo.listSnapshots: { domain: repoRead, method: 6, maps: snapshots.list }
   repo.getSnapshot: { domain: repoRead, method: 7, maps: snapshots.get }
   repo.readSearchCache: { domain: repoRead, method: 8, maps: searchCache.read }
-  repo.listBackups: { domain: repoRead, method: 9, maps: backups.list }
+  # 不再提供 repo.listBackups：服务器备份属于运维信息，模组不得经 repo.read 枚举
 
   # repo.write —— 必须走 commit 管线，不能直接写库
   repo.createProject: { domain: repoWrite, method: 1, maps: projects.create }

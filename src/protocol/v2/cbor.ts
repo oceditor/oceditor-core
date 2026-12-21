@@ -7,6 +7,7 @@
  * 3. 业务对象的键经 FIELD_IDS 映射为整数；`x` 扩展内部一律字符串键。
  */
 import { EXTENSION_FIELD_ID, FIELD_IDS, FIELD_NAMES } from './generated/fields'
+import { PROTOCOL_LIMITS } from './generated/opcodes'
 
 export class CborError extends Error {
   constructor(message: string) {
@@ -27,7 +28,15 @@ export interface UnknownEntry {
   raw: Uint8Array
 }
 
-const MAX_DEPTH = 64
+const MAX_DEPTH = PROTOCOL_LIMITS.maxCborDepth
+const MAX_ITEMS = PROTOCOL_LIMITS.maxCborContainerItems
+const MAX_STRING_BYTES = PROTOCOL_LIMITS.maxCborStringBytes
+
+/** 以自有属性写入，避免 `__proto__` 等特殊键污染原型。 */
+function setOwn(target: Record<string, unknown>, key: string, value: unknown): void {
+  Object.defineProperty(target, key, { value, enumerable: true, writable: true, configurable: true })
+}
+
 const MAJOR_UINT = 0
 const MAJOR_NINT = 1
 const MAJOR_BYTES = 2
@@ -91,10 +100,12 @@ const textEncoder = new TextEncoder()
 
 function encodeString(value: string): Uint8Array {
   const bytes = textEncoder.encode(value)
+  if (bytes.byteLength > MAX_STRING_BYTES) throw new CborError('CBOR 文本超过长度上限')
   return concat([encodeHead(MAJOR_TEXT, bytes.byteLength), bytes])
 }
 
 function encodeBytes(value: Uint8Array): Uint8Array {
+  if (value.byteLength > MAX_STRING_BYTES) throw new CborError('CBOR 字节串超过长度上限')
   return concat([encodeHead(MAJOR_BYTES, value.byteLength), value])
 }
 
@@ -163,6 +174,7 @@ function encodeMap(value: Record<string, unknown>, useFieldIds: boolean, depth: 
       entries.push({ keyBytes: encodeHead(MAJOR_UINT, entry.key), valueBytes: entry.raw })
     }
   }
+  if (entries.length > MAX_ITEMS) throw new CborError('CBOR 映射元素数超过上限')
 
   return concat([encodeHead(MAJOR_MAP, entries.length), ...sortedEntries(entries)])
 }
@@ -181,6 +193,7 @@ function encodeValue(value: unknown, useFieldIds: boolean, depth: number): Uint8
   if (value instanceof Uint8Array) return encodeBytes(value)
   if (value instanceof CborRaw) return value.bytes
   if (Array.isArray(value)) {
+    if (value.length > MAX_ITEMS) throw new CborError('CBOR 数组元素数超过上限')
     const items = value.map((item) => encodeValue(item, useFieldIds, depth + 1))
     return concat([encodeHead(MAJOR_ARRAY, items.length), ...items])
   }
@@ -251,16 +264,19 @@ function decodeItem(data: Uint8Array, offset: number, depth: number): Decoded {
   if (major === MAJOR_UINT) return { value: head.value, next: head.next }
   if (major === MAJOR_NINT) return { value: -1 - head.value, next: head.next }
   if (major === MAJOR_BYTES) {
+    if (head.value > MAX_STRING_BYTES) throw new CborError('CBOR 字节串超过长度上限')
     const end = head.next + head.value
     if (end > data.byteLength) throw new CborError('CBOR 字节串截断')
     return { value: data.subarray(head.next, end), next: end }
   }
   if (major === MAJOR_TEXT) {
+    if (head.value > MAX_STRING_BYTES) throw new CborError('CBOR 文本超过长度上限')
     const end = head.next + head.value
     if (end > data.byteLength) throw new CborError('CBOR 文本截断')
     return { value: new TextDecoder().decode(data.subarray(head.next, end)), next: end }
   }
   if (major === MAJOR_ARRAY) {
+    if (head.value > MAX_ITEMS) throw new CborError('CBOR 数组元素数超过上限')
     const items: unknown[] = []
     let cursor = head.next
     for (let index = 0; index < head.value; index += 1) {
@@ -310,6 +326,7 @@ function decodeHalf(bits: number): number {
 }
 
 function decodeMap(data: Uint8Array, start: number, count: number, depth: number): Decoded {
+  if (count > MAX_ITEMS) throw new CborError('CBOR 映射元素数超过上限')
   const entries: Array<{ key: unknown; value: unknown; raw: Uint8Array; intKey: number | null }> = []
   let cursor = start
   for (let index = 0; index < count; index += 1) {
@@ -331,7 +348,7 @@ function decodeMap(data: Uint8Array, start: number, count: number, depth: number
 
   if (!hasIntKey && hasStringKey) {
     const result: Record<string, unknown> = {}
-    for (const entry of entries) result[String(entry.key)] = entry.value
+    for (const entry of entries) setOwn(result, String(entry.key), entry.value)
     return { value: result, next: cursor }
   }
 
@@ -339,11 +356,11 @@ function decodeMap(data: Uint8Array, start: number, count: number, depth: number
   const unknown: UnknownEntry[] = []
   for (const entry of entries) {
     if (entry.intKey === null) {
-      object[String(entry.key)] = entry.value
+      setOwn(object, String(entry.key), entry.value)
       continue
     }
     if (entry.intKey === EXTENSION_FIELD_ID) {
-      object.x = entry.value
+      setOwn(object, 'x', entry.value)
       continue
     }
     const name = FIELD_NAMES[entry.intKey]
@@ -351,7 +368,7 @@ function decodeMap(data: Uint8Array, start: number, count: number, depth: number
       unknown.push({ key: entry.intKey, raw: entry.raw })
       continue
     }
-    object[name] = entry.value
+    setOwn(object, name, entry.value)
   }
   if (unknown.length > 0) {
     Object.defineProperty(object, UNKNOWN_FIELDS, {

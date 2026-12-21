@@ -84,7 +84,6 @@ export const API_IDS: Record<string, number> = {
   "repo.listSnapshots": (1 << 8) | 6,
   "repo.getSnapshot": (1 << 8) | 7,
   "repo.readSearchCache": (1 << 8) | 8,
-  "repo.listBackups": (1 << 8) | 9,
   "repo.createProject": (2 << 8) | 1,
   "repo.renameProject": (2 << 8) | 2,
   "repo.deleteProject": (2 << 8) | 3,
@@ -129,6 +128,29 @@ export const API_IDS: Record<string, number> = {
   "modSql.query": (12 << 8) | 2,
   "modSql.batch": (12 << 8) | 3,
   "modSql.transaction": (12 << 8) | 4
+}
+/** 模组 API → 允许映射的 op 名（显式逐 API 白名单；禁止映射管理/运维 op）。 */
+export const MOD_API_OPS: Record<number, string> = {
+  [(1 << 8) | 1]: "projects.list",
+  [(1 << 8) | 2]: "projects.get",
+  [(1 << 8) | 3]: "history.list",
+  [(1 << 8) | 4]: "history.get",
+  [(1 << 8) | 5]: "branches.list",
+  [(1 << 8) | 6]: "snapshots.list",
+  [(1 << 8) | 7]: "snapshots.get",
+  [(1 << 8) | 8]: "searchCache.read",
+  [(2 << 8) | 1]: "projects.create",
+  [(2 << 8) | 2]: "projects.rename",
+  [(2 << 8) | 3]: "projects.delete",
+  [(2 << 8) | 4]: "commit.create",
+  [(2 << 8) | 5]: "settings.update",
+  [(2 << 8) | 6]: "branches.create",
+  [(2 << 8) | 7]: "branches.update",
+  [(2 << 8) | 8]: "branches.delete",
+  [(2 << 8) | 9]: "branches.switch",
+  [(2 << 8) | 10]: "snapshots.create",
+  [(2 << 8) | 11]: "snapshots.restore",
+  [(7 << 8) | 1]: "export.download"
 }
 export const THEME_TOKENS = [
   "bg",
