@@ -1,0 +1,87 @@
+name: Alpha Release
+
+on:
+  push:
+    branches: [alpha]
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+concurrency:
+  group: core-alpha
+  cancel-in-progress: true
+
+jobs:
+  verify:
+    runs-on: ubuntu-latest
+    env:
+      ELECTRON_SKIP_BINARY_DOWNLOAD: '1'
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: pnpm/action-setup@v4
+        with:
+          version: 9.15.4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: pnpm
+
+      - name: Install
+        run: pnpm install --frozen-lockfile
+
+      - name: Protocol codegen check
+        run: pnpm codegen:check
+
+      - name: Typecheck
+        run: pnpm typecheck
+
+      - name: Unit tests
+        run: pnpm test
+
+      - name: Build
+        run: pnpm build
+
+  dotnet:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: 8.0.x
+
+      - name: Build C# mod host
+        run: dotnet build shared/OcEditor.ModHost/OcEditor.ModHost.csproj -c Release
+
+  release:
+    needs: [verify, dotnet]
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+
+      - name: Generate release notes
+        run: node scripts/changelog.mjs --channel alpha --output release-notes.md
+
+      - name: Update rolling alpha tag
+        run: |
+          git tag -f alpha
+          git push --force origin refs/tags/alpha
+
+      - name: Publish alpha prerelease
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: alpha
+          name: OCEditor Core Alpha
+          body_path: release-notes.md
+          prerelease: true
+          make_latest: false
+          overwrite_files: true
