@@ -2,7 +2,7 @@
 
 本文件记录面向用户的版本更新，由 `scripts/changelog.mjs` 生成，发布前可人工润色。
 
-<!-- changelog:v0.3.1:start -->
+<!-- changelog:0.3.1:start -->
 ## 0.3.1
 
 ### 新功能
@@ -28,4 +28,4 @@
 
 ### 工程与维护
 - 补齐独立构建配置与 CI
-<!-- changelog:v0.3.1:end -->
+<!-- changelog:0.3.1:end -->
