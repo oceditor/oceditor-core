@@ -150,6 +150,26 @@ function entityName(project: Project, kind: EntityKind, id: string): { name: str
     }
     case 'relation':
       return { name: id, deleted: false }
+    case 'work': {
+      const item = project.entities.works?.find((entry) => entry.id === id)
+      return { name: item?.title ?? id, deleted: isDeleted(item) }
+    }
+    case 'workNode': {
+      const item = project.entities.workNodes?.find((entry) => entry.id === id)
+      return { name: item?.title ?? id, deleted: isDeleted(item) }
+    }
+    case 'currency': {
+      const item = project.entities.currencies?.find((entry) => entry.id === id)
+      return { name: item?.title ?? id, deleted: isDeleted(item) }
+    }
+    case 'chartTemplate': {
+      const item = project.entities.chartTemplates?.find((entry) => entry.id === id)
+      return { name: item?.title ?? id, deleted: isDeleted(item) }
+    }
+    case 'chart': {
+      const item = project.entities.charts?.find((entry) => entry.id === id)
+      return { name: item?.title ?? id, deleted: isDeleted(item) }
+    }
   }
 }
 

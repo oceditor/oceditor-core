@@ -33,6 +33,11 @@ export interface ProjectStats {
   events: number
   maps: number
   relations: number
+  works: number
+  workNodes: number
+  currencies: number
+  chartTemplates: number
+  charts: number
   assets: number
   trashed: number
   totalWords: number
@@ -52,7 +57,12 @@ const KIND_LABEL: Record<EntityKind, string> = {
   document: '文档',
   event: '事件',
   map: '地图',
-  relation: '关系'
+  relation: '关系',
+  work: '作品',
+  workNode: '目录节点',
+  currency: '货币',
+  chartTemplate: '五维图模板',
+  chart: '五维图'
 }
 
 export function projectStats(project: Project): ProjectStats {
@@ -82,7 +92,12 @@ export function projectStats(project: Project): ProjectStats {
     ...project.entities.documents,
     ...project.entities.events,
     ...project.entities.maps,
-    ...project.entities.relations
+    ...project.entities.relations,
+    ...(project.entities.works ?? []),
+    ...(project.entities.workNodes ?? []),
+    ...(project.entities.currencies ?? []),
+    ...(project.entities.chartTemplates ?? []),
+    ...(project.entities.charts ?? [])
   ].filter((item) => isDeleted(item)).length
 
   for (const character of characters) {
@@ -123,13 +138,22 @@ export function projectStats(project: Project): ProjectStats {
     .filter((item) => item.count > 0)
     .sort((a, b) => b.count - a.count)
 
+  const works = liveList(project.entities.works ?? [])
+  const workNodes = liveList(project.entities.workNodes ?? [])
+  const currencies = liveList(project.entities.currencies ?? [])
+  const chartTemplates = liveList(project.entities.chartTemplates ?? [])
+  const charts = liveList(project.entities.charts ?? [])
+
   const kindTotals: KindTotal[] = [
     { kind: 'character', label: KIND_LABEL.character, count: characters.length },
     { kind: 'worldEntry', label: KIND_LABEL.worldEntry, count: worldEntries.length },
     { kind: 'document', label: KIND_LABEL.document, count: documents.length },
     { kind: 'event', label: KIND_LABEL.event, count: events.length },
     { kind: 'map', label: KIND_LABEL.map, count: maps.length },
-    { kind: 'relation', label: KIND_LABEL.relation, count: relations.length }
+    { kind: 'relation', label: KIND_LABEL.relation, count: relations.length },
+    { kind: 'currency', label: KIND_LABEL.currency, count: currencies.length },
+    { kind: 'chartTemplate', label: KIND_LABEL.chartTemplate, count: chartTemplates.length },
+    { kind: 'chart', label: KIND_LABEL.chart, count: charts.length }
   ]
 
   return {
@@ -139,6 +163,11 @@ export function projectStats(project: Project): ProjectStats {
     events: events.length,
     maps: maps.length,
     relations: relations.length,
+    works: works.length,
+    workNodes: workNodes.length,
+    currencies: currencies.length,
+    chartTemplates: chartTemplates.length,
+    charts: charts.length,
     assets: project.assetIndex.length,
     trashed,
     totalWords: documentWords,

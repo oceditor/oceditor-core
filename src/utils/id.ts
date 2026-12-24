@@ -45,6 +45,12 @@ export type IdPrefix =
   | 'cat'
   | 'rtp'
   | 'mkr'
+  | 'wrk'
+  | 'nod'
+  | 'vw'
+  | 'cur'
+  | 'ctp'
+  | 'cht'
 
 export function newId(prefix: IdPrefix): string {
   return `${prefix}_${ulid()}`

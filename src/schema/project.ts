@@ -6,6 +6,9 @@ import { RelationSchema } from './relation'
 import { TimelineEventSchema } from './timeline'
 import { MapSchema } from './map'
 import { DocumentSchema } from './document'
+import { WorkNodeSchema, WorkSchema } from './work'
+import { CurrencySchema } from './currency'
+import { ChartEntrySchema, ChartTemplateSchema } from './chart'
 
 export const EntitiesSchema = z.object({
   characters: z.array(CharacterSchema),
@@ -13,7 +16,12 @@ export const EntitiesSchema = z.object({
   relations: z.array(RelationSchema),
   events: z.array(TimelineEventSchema),
   maps: z.array(MapSchema),
-  documents: z.array(DocumentSchema)
+  documents: z.array(DocumentSchema),
+  works: z.array(WorkSchema).default([]),
+  workNodes: z.array(WorkNodeSchema).default([]),
+  currencies: z.array(CurrencySchema).default([]),
+  chartTemplates: z.array(ChartTemplateSchema).default([]),
+  charts: z.array(ChartEntrySchema).default([])
 })
 export type Entities = z.infer<typeof EntitiesSchema>
 
@@ -59,5 +67,10 @@ export const ENTITY_KIND_TO_COLLECTION = {
   relation: 'relations',
   event: 'events',
   map: 'maps',
-  document: 'documents'
+  document: 'documents',
+  work: 'works',
+  workNode: 'workNodes',
+  currency: 'currencies',
+  chartTemplate: 'chartTemplates',
+  chart: 'charts'
 } as const

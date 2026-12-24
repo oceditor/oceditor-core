@@ -315,3 +315,49 @@ fields:
   logs: 306
   # --- 幂等键 (307) ---
   idempotencyKey: 307
+  # --- 多作品、文章树、货币与五维图按需内容 (308+) ---
+  work: 308
+  works: 309
+  workId: 310
+  workKind: 311
+  nodeType: 312
+  workNode: 313
+  workNodes: 314
+  targetKind: 315
+  targetId: 316
+  targetKinds: 317
+  groupBy: 318
+  defaultViewId: 319
+  views: 320
+  patches: 321
+  unset: 322
+  entityRevisions: 323
+  summaries: 324
+  nextCursor: 325
+  childCount: 326
+  scope: 327
+  updatedSince: 328
+  contentMode: 329
+  currency: 330
+  currencies: 331
+  currencyAnchor: 332
+  anchors: 333
+  customRates: 334
+  rate: 335
+  quantityPerUnit: 336
+  symbol: 337
+  chartTemplate: 338
+  chartTemplates: 339
+  chart: 340
+  charts: 341
+  templateId: 342
+  dimensions: 343
+  values: 344
+  standaloneOnly: 345
+  max: 346
+  set: 347
+  mode: 348
+  sort: 349
+  filter: 350
+  nodeId: 351
+  items: 352

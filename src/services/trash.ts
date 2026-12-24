@@ -24,7 +24,12 @@ const KIND_LABELS: Record<EntityKind, string> = {
   relation: '关系',
   event: '事件',
   map: '地图',
-  document: '文档'
+  document: '文档',
+  work: '作品',
+  workNode: '目录节点',
+  currency: '货币',
+  chartTemplate: '五维图模板',
+  chart: '五维图'
 }
 
 export function trashEntityLabel(entity: { name?: string; title?: string }): string {
@@ -86,7 +91,12 @@ export function withoutTrashed(project: Project): Project {
       relations: liveList(project.entities.relations),
       events: liveList(project.entities.events),
       maps: liveList(project.entities.maps),
-      documents: liveList(project.entities.documents)
+      documents: liveList(project.entities.documents),
+      works: liveList(project.entities.works ?? []),
+      workNodes: liveList(project.entities.workNodes ?? []),
+      currencies: liveList(project.entities.currencies ?? []),
+      chartTemplates: liveList(project.entities.chartTemplates ?? []),
+      charts: liveList(project.entities.charts ?? [])
     }
   }
 }

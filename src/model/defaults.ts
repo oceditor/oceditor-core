@@ -1,4 +1,11 @@
-import type { Settings } from '../schema'
+import type {
+  ChartDimension,
+  Settings,
+  WorkArticleKind,
+  WorkKind,
+  WorkTargetKind,
+  WorkView
+} from '../schema'
 
 export const DEFAULT_CATEGORIES = [
   { id: 'cat_geo', name: '地理', color: 'teal', order: 0 },
@@ -130,4 +137,138 @@ export const DEFAULT_SETTINGS: Settings = {
   categories: DEFAULT_CATEGORIES,
   relationTypes: DEFAULT_RELATION_TYPES,
   eras: DEFAULT_ERAS
+}
+
+export interface WorkKindDef {
+  kind: WorkKind
+  label: string
+  articleKind: WorkArticleKind
+  allowedTargetKinds: WorkTargetKind[]
+  color: string
+  icon: string
+}
+
+export const WORK_KIND_DEFS: Record<WorkKind, WorkKindDef> = {
+  novel: {
+    kind: 'novel',
+    label: '小说',
+    articleKind: 'document',
+    allowedTargetKinds: ['document', 'chart'],
+    color: 'indigo',
+    icon: 'book'
+  },
+  worldbook: {
+    kind: 'worldbook',
+    label: '世界观文档库',
+    articleKind: 'worldEntry',
+    allowedTargetKinds: ['worldEntry', 'document', 'currency', 'chart'],
+    color: 'teal',
+    icon: 'globe'
+  },
+  setting: {
+    kind: 'setting',
+    label: '设定集',
+    articleKind: 'document',
+    allowedTargetKinds: ['document', 'chart'],
+    color: 'amber',
+    icon: 'settings'
+  },
+  characterbook: {
+    kind: 'characterbook',
+    label: '角色志',
+    articleKind: 'document',
+    allowedTargetKinds: ['document', 'chart'],
+    color: 'rose',
+    icon: 'user'
+  },
+  chronicle: {
+    kind: 'chronicle',
+    label: '年表',
+    articleKind: 'document',
+    allowedTargetKinds: ['document', 'chart'],
+    color: 'violet',
+    icon: 'clock'
+  },
+  custom: {
+    kind: 'custom',
+    label: '自由作品',
+    articleKind: 'document',
+    allowedTargetKinds: ['document', 'chart'],
+    color: 'slate',
+    icon: 'layers'
+  }
+}
+
+export const WORK_KINDS: WorkKind[] = [
+  'novel',
+  'worldbook',
+  'setting',
+  'characterbook',
+  'chronicle',
+  'custom'
+]
+
+export function builtinTreeView(): WorkView {
+  return {
+    id: 'vw_tree',
+    name: '目录树',
+    mode: 'tree',
+    groupBy: 'none',
+    sort: 'manual',
+    builtin: true
+  }
+}
+
+export function builtinRecentView(): WorkView {
+  return {
+    id: 'vw_recent',
+    name: '最近编辑',
+    mode: 'list',
+    groupBy: 'none',
+    sort: 'updatedAt',
+    builtin: true
+  }
+}
+
+export function defaultViewsForKind(kind: WorkKind): WorkView[] {
+  if (kind === 'worldbook') {
+    return [
+      builtinTreeView(),
+      {
+        id: 'vw_category',
+        name: '按分类',
+        mode: 'list',
+        groupBy: 'category',
+        sort: 'title',
+        builtin: true
+      },
+      {
+        id: 'vw_currency',
+        name: '货币',
+        mode: 'list',
+        groupBy: 'none',
+        sort: 'title',
+        filter: { targetKinds: ['currency'] },
+        builtin: true
+      },
+      builtinRecentView()
+    ]
+  }
+  return [builtinTreeView(), builtinRecentView()]
+}
+
+const CHART_DIMENSION_COLORS = ['#6366f1', '#0ea5e9', '#10b981', '#f59e0b', '#ec4899']
+
+export function defaultChartDimensions(count = 5): ChartDimension[] {
+  const safeCount = Math.max(3, Math.min(64, Math.floor(count)))
+  return Array.from({ length: safeCount }, (_, index) => {
+    const id = `dim_${index + 1}`
+    return {
+      id,
+      label: `维度 ${index + 1}`,
+      max: 10,
+      color: CHART_DIMENSION_COLORS[index % CHART_DIMENSION_COLORS.length],
+      order: index
+    }
+  })
 }

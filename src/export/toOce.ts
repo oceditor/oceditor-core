@@ -2,6 +2,7 @@ import { strFromU8, strToU8, unzipSync, zipSync } from 'fflate'
 import type { Project } from '../schema'
 import { validateProject } from '../services/validation'
 import { withoutTrashed } from '../services/trash'
+import { migrateProjectContent } from '../services/contentMigration'
 import { safeFileName } from './toMarkdown'
 
 export const OCE_PACKAGE_VERSION = 1
@@ -19,7 +20,8 @@ export interface OceManifest {
   assetCount: number
 }
 
-export function toOce(project: Project, assets: OceAssetFile[] = []): Uint8Array {
+export function toOce(projectInput: Project, assets: OceAssetFile[] = []): Uint8Array {
+  const project = migrateProjectContent(projectInput)
   const manifest: OceManifest = {
     app: 'oceditor',
     packageVersion: OCE_PACKAGE_VERSION,
@@ -68,7 +70,7 @@ export function fromOce(bytes: Uint8Array): {
     throw new Error(`工程包版本 ${manifest.packageVersion} 高于当前支持版本 ${OCE_PACKAGE_VERSION}`)
   }
   const raw = JSON.parse(strFromU8(projectBytes))
-  const result = validateProject(raw)
+  const result = validateProject(raw && typeof raw === 'object' ? migrateProjectContent(raw as Project) : raw)
   if (!result.ok || !result.project) {
     const first = result.issues[0]
     throw new Error(`工程数据校验失败${first ? `：${first.path} ${first.message}` : ''}`)

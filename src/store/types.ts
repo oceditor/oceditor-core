@@ -3,8 +3,11 @@ import type {
   BranchInput,
   BranchPatch,
   Character,
+  ChartEntry,
+  ChartTemplate,
   CommitInput,
   CommitRecord,
+  Currency,
   DocumentDoc,
   EntityKind,
   HistoryBranch,
@@ -17,12 +20,25 @@ import type {
   SnapshotKind,
   SnapshotMeta,
   TimelineEvent,
+  Work,
+  WorkNode,
   WorldEntry
 } from '../schema'
 
 export type StoreKind = 'memory' | 'indexeddb' | 'remote'
 
-export type Entity = Character | WorldEntry | Relation | TimelineEvent | MapDoc | DocumentDoc
+export type Entity =
+  | Character
+  | WorldEntry
+  | Relation
+  | TimelineEvent
+  | MapDoc
+  | DocumentDoc
+  | Work
+  | WorkNode
+  | Currency
+  | ChartTemplate
+  | ChartEntry
 
 export interface EntityPut {
   kind: EntityKind

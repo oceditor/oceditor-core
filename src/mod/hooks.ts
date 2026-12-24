@@ -1,12 +1,17 @@
 import { z } from 'zod'
 import {
   CharacterSchema,
+  ChartEntrySchema,
+  ChartTemplateSchema,
+  CurrencySchema,
   DocumentSchema,
   EntityKindSchema,
   MapSchema,
   RelationSchema,
   SettingsSchema,
   TimelineEventSchema,
+  WorkNodeSchema,
+  WorkSchema,
   WorldEntrySchema,
   type EntityKind
 } from '../schema'
@@ -21,7 +26,12 @@ const ENTITY_SCHEMAS: Record<EntityKind, z.ZodType<Entity>> = {
   relation: RelationSchema as unknown as z.ZodType<Entity>,
   event: TimelineEventSchema as unknown as z.ZodType<Entity>,
   map: MapSchema as unknown as z.ZodType<Entity>,
-  document: DocumentSchema as unknown as z.ZodType<Entity>
+  document: DocumentSchema as unknown as z.ZodType<Entity>,
+  work: WorkSchema as unknown as z.ZodType<Entity>,
+  workNode: WorkNodeSchema as unknown as z.ZodType<Entity>,
+  currency: CurrencySchema as unknown as z.ZodType<Entity>,
+  chartTemplate: ChartTemplateSchema as unknown as z.ZodType<Entity>,
+  chart: ChartEntrySchema as unknown as z.ZodType<Entity>
 }
 
 const EntityPutSchema = z

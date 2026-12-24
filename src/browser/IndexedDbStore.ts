@@ -3,34 +3,82 @@ import type {
   AssetMeta,
   BranchInput,
   BranchPatch,
+  ChartEntry,
+  ChartTemplate,
   CommitRecord,
+  Currency,
+  DocumentDoc,
   EntityKind,
   HistoryBranch,
   Project,
   ProjectMeta,
   SearchCacheRecord,
   SnapshotKind,
-  SnapshotMeta
+  SnapshotMeta,
+  WorkNode,
+  WorldEntry
 } from '../schema'
 import { ENTITY_KIND_TO_COLLECTION, ProjectSchema } from '../schema'
 import { createProject } from '../model/factories'
 import { migrateProject } from '../model/migrations'
+import { migrateProjectContent } from '../services/contentMigration'
+import { emptyEntities } from '../model/empty'
 import { collectAssetReferences } from '../services/assets'
 import { countEntities } from '../services/mutation'
 import { buildCommitRecord, diffProject, HISTORY_LIMIT } from '../services/history'
-import { AssetInUseError, RevisionConflictError, StoreNotFoundError } from '../store/errors'
+import {
+  AssetInUseError,
+  ContentRevisionConflictError,
+  ContentValidationError,
+  RevisionConflictError,
+  StoreNotFoundError
+} from '../store/errors'
 import type {
   CommitBatch,
   CommitListOptions,
   CommitResult,
+  Entity,
   ProjectStore,
   PutAssetInput,
   StoreKind
 } from '../store/types'
+import type {
+  ChartsQuery,
+  ContentArticleKind,
+  ContentCommitBatch,
+  ContentCommitResult,
+  ContentDraft,
+  ContentListResult,
+  ContentNodeSummary,
+  ContentQuery,
+  ContentSearchQuery,
+  ContentSearchResult,
+  ContentStore,
+  ProjectShell,
+  SearchResultItem
+} from '../store/contentTypes'
 import { sha256Hex } from '../utils/hash'
 import { newId, nowIso } from '../utils/id'
 import { branchColor, DEFAULT_BRANCH_NAME, ensureDefaultBranch } from '../services/branches'
 import { openWorkspaceDatabase, WORKSPACE_STORES } from './database'
+import { applyEntityPatch, buildContentCommitChanges, validateContentBatch } from '../services/contentCommit'
+import { matchesContentQuery, paginateSummaries } from '../services/contentQuery'
+import {
+  buildArticleIndexRow,
+  buildChartTemplateIndexRow,
+  buildContentIndexRows,
+  buildLinkRowsForEntity,
+  buildLinkRowsForProject,
+  buildNodeIndexRow,
+  buildWorkIndexRow,
+  indexRowToSummary
+} from '../store/contentIndex'
+import type { ContentIndexRow, LinkIndexRow } from '../store/contentIndex'
+import { buildSearchDocForEntity, buildSearchDocs, shardOf, SEARCH_SHARD_COUNT } from '../services/search'
+import { searchDocsBySubstring } from './contentSearchWorker'
+import { isArticleKind } from '../store/contentStoreCore'
+import { sortWorks } from '../services/works'
+import { normalizeTitle, truncate } from '../utils/text'
 
 const {
   projects: PROJECTS,
@@ -39,7 +87,11 @@ const {
   snapshots: SNAPSHOTS,
   commits: COMMITS,
   branches: BRANCHES,
-  searchCache: SEARCH_CACHE
+  searchCache: SEARCH_CACHE,
+  contentIndex: CONTENT_INDEX,
+  contentDrafts: CONTENT_DRAFTS,
+  searchShards: SEARCH_SHARDS,
+  linkIndex: LINK_INDEX
 } = WORKSPACE_STORES
 
 interface ProjectRow {
@@ -53,6 +105,15 @@ interface ProjectRow {
   createdAt: string
   updatedAt: string
   deletedAt?: string
+  contentVersion?: number
+  entityCount?: number
+}
+
+interface SearchShardRow {
+  projectId: string
+  shard: number
+  docs: import('../services/search').SearchDoc[]
+  updatedAt: string
 }
 
 interface EntityRow {
@@ -92,9 +153,10 @@ function transactionDone(tx: IDBTransaction): Promise<void> {
 const encoder = new TextEncoder()
 const decoder = new TextDecoder()
 
-export class IndexedDbStore implements ProjectStore {
+export class IndexedDbStore implements ProjectStore, ContentStore {
   readonly kind: StoreKind = 'indexeddb'
   private urlCache = new Map<string, string>()
+  private migratedProjects = new Set<string>()
 
   private db(): Promise<IDBDatabase> {
     return openWorkspaceDatabase()
@@ -108,7 +170,11 @@ export class IndexedDbStore implements ProjectStore {
     const result: ProjectMeta[] = []
     for (const row of rows) {
       if (row.deletedAt) continue
-      const project = await this.buildProject(db, row)
+      let entityCount = row.entityCount
+      if (typeof entityCount !== 'number') {
+        const project = await this.buildProject(db, row)
+        entityCount = countEntities(project)
+      }
       result.push({
         id: row.id,
         name: row.name,
@@ -118,7 +184,7 @@ export class IndexedDbStore implements ProjectStore {
         revision: row.revision,
         createdAt: row.createdAt,
         updatedAt: row.updatedAt,
-        entityCount: countEntities(project)
+        entityCount
       })
     }
     return result.sort((a, b) => b.updatedAt.localeCompare(a.updatedAt))
@@ -132,7 +198,11 @@ export class IndexedDbStore implements ProjectStore {
     const result: ProjectMeta[] = []
     for (const row of rows) {
       if (!row.deletedAt) continue
-      const project = await this.buildProject(db, row)
+      let entityCount = row.entityCount
+      if (typeof entityCount !== 'number') {
+        const project = await this.buildProject(db, row)
+        entityCount = countEntities(project)
+      }
       result.push({
         id: row.id,
         name: row.name,
@@ -142,7 +212,7 @@ export class IndexedDbStore implements ProjectStore {
         revision: row.revision,
         createdAt: row.createdAt,
         updatedAt: row.updatedAt,
-        entityCount: countEntities(project),
+        entityCount,
         deletedAt: row.deletedAt
       })
     }
@@ -224,7 +294,19 @@ export class IndexedDbStore implements ProjectStore {
   async purgeProject(id: string): Promise<void> {
     const db = await this.db()
     const tx = db.transaction(
-      [PROJECTS, ENTITIES, ASSETS, SNAPSHOTS, COMMITS, BRANCHES, SEARCH_CACHE],
+      [
+        PROJECTS,
+        ENTITIES,
+        ASSETS,
+        SNAPSHOTS,
+        COMMITS,
+        BRANCHES,
+        SEARCH_CACHE,
+        CONTENT_INDEX,
+        CONTENT_DRAFTS,
+        SEARCH_SHARDS,
+        LINK_INDEX
+      ],
       'readwrite'
     )
     const entityIndex = tx.objectStore(ENTITIES).index('byProject')
@@ -232,15 +314,27 @@ export class IndexedDbStore implements ProjectStore {
     const snapshotIndex = tx.objectStore(SNAPSHOTS).index('byProject')
     const commitIndex = tx.objectStore(COMMITS).index('byProject')
     const branchIndex = tx.objectStore(BRANCHES).index('byProject')
+    const contentIndex = tx.objectStore(CONTENT_INDEX).index('byProject')
+    const contentDrafts = tx.objectStore(CONTENT_DRAFTS).index('byProject')
+    const searchShards = tx.objectStore(SEARCH_SHARDS).index('byProject')
+    const linkIndex = tx.objectStore(LINK_INDEX).index('bySource')
 
     for (const store of [
-      { index: entityIndex, store: tx.objectStore(ENTITIES) },
-      { index: assetIndex, store: tx.objectStore(ASSETS) },
-      { index: snapshotIndex, store: tx.objectStore(SNAPSHOTS) },
-      { index: commitIndex, store: tx.objectStore(COMMITS) },
-      { index: branchIndex, store: tx.objectStore(BRANCHES) }
+      { index: entityIndex, store: tx.objectStore(ENTITIES), range: IDBKeyRange.only(id) },
+      { index: assetIndex, store: tx.objectStore(ASSETS), range: IDBKeyRange.only(id) },
+      { index: snapshotIndex, store: tx.objectStore(SNAPSHOTS), range: IDBKeyRange.only(id) },
+      { index: commitIndex, store: tx.objectStore(COMMITS), range: IDBKeyRange.only(id) },
+      { index: branchIndex, store: tx.objectStore(BRANCHES), range: IDBKeyRange.only(id) },
+      { index: contentIndex, store: tx.objectStore(CONTENT_INDEX), range: IDBKeyRange.only(id) },
+      { index: contentDrafts, store: tx.objectStore(CONTENT_DRAFTS), range: IDBKeyRange.only(id) },
+      { index: searchShards, store: tx.objectStore(SEARCH_SHARDS), range: IDBKeyRange.only(id) },
+      {
+        index: linkIndex,
+        store: tx.objectStore(LINK_INDEX),
+        range: IDBKeyRange.bound([id, '', '', ''], [id, '\uffff', '\uffff', '\uffff'])
+      }
     ]) {
-      const cursorReq = store.index.openKeyCursor(IDBKeyRange.only(id))
+      const cursorReq = store.index.openKeyCursor(store.range)
       cursorReq.onsuccess = () => {
         const cursor = cursorReq.result
         if (cursor) {
@@ -251,6 +345,7 @@ export class IndexedDbStore implements ProjectStore {
     }
     tx.objectStore(PROJECTS).delete(id)
     tx.objectStore(SEARCH_CACHE).delete(id)
+    this.migratedProjects.delete(id)
     await transactionDone(tx)
     for (const url of this.urlCache.values()) URL.revokeObjectURL(url)
     this.urlCache.clear()
@@ -288,7 +383,12 @@ export class IndexedDbStore implements ProjectStore {
       relations: [],
       events: [],
       maps: [],
-      documents: []
+      documents: [],
+      works: [],
+      workNodes: [],
+      currencies: [],
+      chartTemplates: [],
+      charts: []
     }
     for (const entityRow of entityRows) {
       const collection = ENTITY_KIND_TO_COLLECTION[entityRow.kind as EntityKind]
@@ -296,7 +396,7 @@ export class IndexedDbStore implements ProjectStore {
         ;(entities[collection] as unknown as unknown[]).push(entityRow.data)
       }
     }
-    return {
+    return migrateProjectContent({
       formatVersion: 1,
       id: row.id,
       name: row.name,
@@ -309,7 +409,7 @@ export class IndexedDbStore implements ProjectStore {
       updatedAt: row.updatedAt,
       revision: row.revision,
       ...(row.deletedAt ? { deletedAt: row.deletedAt } : {})
-    }
+    })
   }
 
   private toRow(project: Project): ProjectRow {
@@ -367,11 +467,14 @@ export class IndexedDbStore implements ProjectStore {
     else if (typeof batch.project?.coverAssetId === 'string') {
       nextRow.coverAssetId = batch.project.coverAssetId
     }
+    delete nextRow.contentVersion
+    delete nextRow.entityCount
     projectStore.put(nextRow)
     commitStore.put(buildCommitRecord({ projectId, revision, createdAt: committedAt, batch }))
     await this.touchBranchTx(tx, projectId, batch.branchId, revision, row.revision)
     await this.pruneCommits(tx, projectId)
     await transactionDone(tx)
+    this.migratedProjects.delete(projectId)
     return { revision, committedAt }
   }
 
@@ -961,6 +1064,892 @@ export class IndexedDbStore implements ProjectStore {
       entityCount: countEntities(validated),
       ...(validated.deletedAt ? { deletedAt: validated.deletedAt } : {})
     }
+  }
+
+  // ------------------------------------------------------------ ContentStore
+
+  private async ensureContentMigrated(projectId: string): Promise<ProjectRow> {
+    const db = await this.db()
+    const row = await requestToPromise(
+      db.transaction(PROJECTS, 'readonly').objectStore(PROJECTS).get(projectId) as IDBRequest<
+        ProjectRow | undefined
+      >
+    )
+    if (!row) throw new StoreNotFoundError('工程', projectId)
+    if (row.contentVersion === 4) return row
+
+    const entityRows = await requestToPromise(
+      db
+        .transaction(ENTITIES, 'readonly')
+        .objectStore(ENTITIES)
+        .index('byProject')
+        .getAll(IDBKeyRange.only(projectId)) as IDBRequest<EntityRow[]>
+    )
+    const entities = emptyEntities()
+    for (const entityRow of entityRows) {
+      const collection = ENTITY_KIND_TO_COLLECTION[entityRow.kind as EntityKind]
+      if (collection) {
+        ;(entities[collection] as unknown as unknown[]).push(entityRow.data)
+      }
+    }
+    const rawProject: Project = {
+      formatVersion: 1,
+      id: row.id,
+      name: row.name,
+      description: row.description,
+      ...(row.coverAssetId ? { coverAssetId: row.coverAssetId } : {}),
+      settings: row.settings,
+      entities,
+      assetIndex: [],
+      createdAt: row.createdAt,
+      updatedAt: row.updatedAt,
+      revision: row.revision,
+      ...(row.deletedAt ? { deletedAt: row.deletedAt } : {})
+    }
+    const migrated = migrateProjectContent(rawProject)
+    const newIndexRows = buildContentIndexRows(projectId, migrated)
+    const searchDocs = buildSearchDocs(migrated)
+    const now = nowIso()
+    const shards: SearchShardRow[] = Array.from({ length: SEARCH_SHARD_COUNT }, (_, shard) => ({
+      projectId,
+      shard,
+      docs: searchDocs.filter((doc) => shardOf(doc.id, SEARCH_SHARD_COUNT) === shard),
+      updatedAt: now
+    }))
+    const linkRows = buildLinkRowsForProject(projectId, migrated)
+    const entityCount = countEntities(migrated)
+
+    const tx = db.transaction([PROJECTS, ENTITIES, CONTENT_INDEX, SEARCH_SHARDS, LINK_INDEX], 'readwrite')
+    const entityStore = tx.objectStore(ENTITIES)
+    const indexStore = tx.objectStore(CONTENT_INDEX)
+    const shardStore = tx.objectStore(SEARCH_SHARDS)
+    const linkStore = tx.objectStore(LINK_INDEX)
+
+    const clearByIndex = async (store: IDBObjectStore, indexName: string): Promise<void> => {
+      const keys = await requestToPromise(
+        store.index(indexName).getAllKeys(IDBKeyRange.only(projectId)) as IDBRequest<IDBValidKey[]>
+      )
+      for (const key of keys) store.delete(key)
+    }
+    await clearByIndex(entityStore, 'byProject')
+    await clearByIndex(indexStore, 'byProject')
+    await clearByIndex(shardStore, 'byProject')
+    const oldLinkKeys = await requestToPromise(
+      linkStore
+        .index('bySource')
+        .getAllKeys(IDBKeyRange.bound([projectId, '', ''], [projectId, '\uffff', '\uffff'])) as IDBRequest<
+        IDBValidKey[]
+      >
+    )
+    for (const key of oldLinkKeys) linkStore.delete(key)
+
+    for (const [kind, collection] of Object.entries(ENTITY_KIND_TO_COLLECTION)) {
+      const list = migrated.entities[collection] as Array<{ id: string }>
+      for (const entity of list) {
+        entityStore.put({ projectId, kind, id: entity.id, data: entity })
+      }
+    }
+    for (const indexRow of newIndexRows) indexStore.put(indexRow)
+    for (const shard of shards) shardStore.put(shard)
+    for (const linkRow of linkRows) linkStore.put(linkRow)
+    const nextRow: ProjectRow = { ...row, contentVersion: 4, entityCount }
+    tx.objectStore(PROJECTS).put(nextRow)
+    await transactionDone(tx)
+    this.migratedProjects.add(projectId)
+    return nextRow
+  }
+
+  async loadShell(projectId: string): Promise<ProjectShell> {
+    const row = await this.ensureContentMigrated(projectId)
+    const db = await this.db()
+    const tx = db.transaction([CONTENT_INDEX, ENTITIES], 'readonly')
+    const indexStore = tx.objectStore(CONTENT_INDEX)
+    const allRows = await requestToPromise(
+      indexStore.index('byProject').getAll(IDBKeyRange.only(projectId)) as IDBRequest<ContentIndexRow[]>
+    )
+    const workRows = allRows.filter((item) => item.kind === 'work')
+    const works: ProjectShell['works'] = []
+    for (const workRow of workRows) {
+      const entityRow = await requestToPromise(
+        tx.objectStore(ENTITIES).get([projectId, 'work', workRow.id]) as IDBRequest<EntityRow | undefined>
+      )
+      if (entityRow) works.push(entityRow.data as ProjectShell['works'][number])
+    }
+    const countLive = (kind: string): number =>
+      allRows.filter((item) => item.kind === kind && !item.deletedAt).length
+    return {
+      id: row.id,
+      name: row.name,
+      description: row.description,
+      ...(row.coverAssetId ? { coverAssetId: row.coverAssetId } : {}),
+      formatVersion: 1,
+      settings: row.settings,
+      revision: row.revision,
+      createdAt: row.createdAt,
+      updatedAt: row.updatedAt,
+      works: sortWorks(works).map((work) => structuredClone(work)),
+      counts: {
+        characters: countLive('character'),
+        worldEntries: countLive('worldEntry'),
+        relations: countLive('relation'),
+        events: countLive('event'),
+        maps: countLive('map'),
+        documents: countLive('document'),
+        workNodes: countLive('workNode'),
+        works: works.filter((work) => !work.deletedAt).length,
+        currencies: countLive('currency'),
+        chartTemplates: countLive('chartTemplate'),
+        charts: countLive('chart')
+      }
+    }
+  }
+
+  async listArticles(projectId: string, query: ContentQuery): Promise<ContentListResult> {
+    await this.ensureContentMigrated(projectId)
+    const db = await this.db()
+    const allRows = await requestToPromise(
+      db
+        .transaction(CONTENT_INDEX, 'readonly')
+        .objectStore(CONTENT_INDEX)
+        .index('byProject')
+        .getAll(IDBKeyRange.only(projectId)) as IDBRequest<ContentIndexRow[]>
+    )
+    const includeDeleted = Boolean(query.includeDeleted)
+    const nodeRows = allRows.filter((item) => item.kind === 'workNode')
+    const childCountMap = new Map<string, number>()
+    for (const node of nodeRows) {
+      if (node.deletedAt) continue
+      const key = `${node.workId ?? ''}|${node.parentKey ?? ''}`
+      childCountMap.set(key, (childCountMap.get(key) ?? 0) + 1)
+    }
+    const items: ContentNodeSummary[] = []
+
+    if (query.scope === 'unassigned') {
+      const targeted = new Set(
+        nodeRows
+          .filter((node) => !node.deletedAt && node.nodeType === 'article' && node.targetKind && node.targetId)
+          .map((node) => `${node.targetKind}:${node.targetId}`)
+      )
+      for (const row of allRows) {
+        if (!isArticleKind(row.kind)) continue
+        if (query.kind && query.kind !== row.kind) continue
+        if (!includeDeleted && row.deletedAt) continue
+        if (targeted.has(`${row.kind}:${row.id}`)) continue
+        const summary = indexRowToSummary(row, 0)
+        summary.workId = query.workId ?? ''
+        if (query.updatedSince && summary.updatedAt < query.updatedSince) continue
+        if (!matchesContentQuery(summary, query.filter)) continue
+        items.push(summary)
+      }
+      return paginateSummaries(items, query)
+    }
+
+    const parentFilter = query.mode === 'tree' ? (query.parentId ?? '') : undefined
+    for (const row of nodeRows) {
+      if (!includeDeleted && (row.deletedAt || row.targetDeletedAt)) continue
+      if (query.workId && row.workId !== query.workId) continue
+      if (query.mode === 'tree' && (row.parentKey ?? '') !== parentFilter) continue
+      if (query.kind && row.targetKind !== query.kind) continue
+      const childCount = childCountMap.get(`${row.workId ?? ''}|${row.id}`) ?? 0
+      const summary = indexRowToSummary(row, childCount)
+      if (query.updatedSince && summary.updatedAt < query.updatedSince) continue
+      if (!matchesContentQuery(summary, query.filter)) continue
+      items.push(summary)
+    }
+    return paginateSummaries(items, query)
+  }
+
+  async readArticle(
+    projectId: string,
+    kind: ContentArticleKind,
+    id: string
+  ): Promise<DocumentDoc | WorldEntry | Currency | ChartEntry> {
+    await this.ensureContentMigrated(projectId)
+    const db = await this.db()
+    const row = await requestToPromise(
+      db
+        .transaction(ENTITIES, 'readonly')
+        .objectStore(ENTITIES)
+        .get([projectId, kind, id]) as IDBRequest<EntityRow | undefined>
+    )
+    if (!row) throw new StoreNotFoundError(kind, id)
+    return structuredClone(row.data) as DocumentDoc | WorldEntry | Currency | ChartEntry
+  }
+
+  async locateArticle(
+    projectId: string,
+    kind: ContentArticleKind,
+    id: string
+  ): Promise<{ workId: string; nodeId: string } | null> {
+    await this.ensureContentMigrated(projectId)
+    const db = await this.db()
+    const rows = await requestToPromise(
+      db
+        .transaction(CONTENT_INDEX, 'readonly')
+        .objectStore(CONTENT_INDEX)
+        .index('byTarget')
+        .getAll([projectId, kind, id]) as IDBRequest<ContentIndexRow[]>
+    )
+    const node = rows.find((item) => item.kind === 'workNode' && !item.deletedAt && item.nodeType === 'article')
+    return node ? { workId: node.workId ?? '', nodeId: node.id } : null
+  }
+
+  async commitContent(projectId: string, batch: ContentCommitBatch): Promise<ContentCommitResult> {
+    await this.ensureContentMigrated(projectId)
+    const db = await this.db()
+    const patches = batch.patches ?? []
+    const puts = batch.puts ?? []
+    const deletes = batch.deletes ?? []
+    const tx = db.transaction(
+      [PROJECTS, ENTITIES, CONTENT_INDEX, COMMITS, BRANCHES, SEARCH_SHARDS, LINK_INDEX],
+      'readwrite'
+    )
+    const projectStore = tx.objectStore(PROJECTS)
+    const entityStore = tx.objectStore(ENTITIES)
+    const indexStore = tx.objectStore(CONTENT_INDEX)
+    const shardStore = tx.objectStore(SEARCH_SHARDS)
+    const linkStore = tx.objectStore(LINK_INDEX)
+    const commitStore = tx.objectStore(COMMITS)
+
+    const row = await requestToPromise(projectStore.get(projectId) as IDBRequest<ProjectRow | undefined>)
+    if (!row) {
+      tx.abort()
+      throw new StoreNotFoundError('工程', projectId)
+    }
+    if ((batch.project || batch.settings) && batch.projectBaseRevision !== row.revision) {
+      tx.abort()
+      throw new RevisionConflictError(batch.projectBaseRevision ?? -1, row.revision)
+    }
+
+    const beforeEntities = new Map<string, Entity | undefined>()
+    const afterEntities = new Map<string, Entity | undefined>()
+    const touched: Array<{ kind: EntityKind; id: string }> = []
+    const touchedSet = new Set<string>()
+    const touch = (kind: EntityKind, id: string): void => {
+      const key = `${kind}:${id}`
+      if (touchedSet.has(key)) return
+      touchedSet.add(key)
+      touched.push({ kind, id })
+    }
+
+    for (const patch of patches) {
+      const entityRow = await requestToPromise(
+        entityStore.get([projectId, patch.kind, patch.id]) as IDBRequest<EntityRow | undefined>
+      )
+      if (!entityRow) {
+        tx.abort()
+        throw new StoreNotFoundError(patch.kind, patch.id)
+      }
+      const existing = entityRow.data as Entity
+      if (existing.revision !== patch.baseRevision) {
+        tx.abort()
+        throw new ContentRevisionConflictError(patch.kind, patch.id, patch.baseRevision, existing.revision)
+      }
+      beforeEntities.set(`${patch.kind}:${patch.id}`, structuredClone(existing))
+      touch(patch.kind, patch.id)
+    }
+    for (const del of deletes) {
+      const entityRow = await requestToPromise(
+        entityStore.get([projectId, del.kind, del.id]) as IDBRequest<EntityRow | undefined>
+      )
+      if (!entityRow) {
+        tx.abort()
+        throw new StoreNotFoundError(del.kind, del.id)
+      }
+      const existing = entityRow.data as Entity
+      if (existing.revision !== del.baseRevision) {
+        tx.abort()
+        throw new ContentRevisionConflictError(del.kind, del.id, del.baseRevision, existing.revision)
+      }
+      beforeEntities.set(`${del.kind}:${del.id}`, structuredClone(existing))
+      touch(del.kind, del.id)
+    }
+    for (const put of puts) {
+      const existingRow = await requestToPromise(
+        entityStore.get([projectId, put.kind, put.entity.id]) as IDBRequest<EntityRow | undefined>
+      )
+      beforeEntities.set(
+        `${put.kind}:${put.entity.id}`,
+        existingRow ? structuredClone(existingRow.data as Entity) : undefined
+      )
+      touch(put.kind, put.entity.id)
+    }
+
+    const structuralKinds = new Set(['work', 'workNode', 'currency', 'chart', 'chartTemplate'])
+    if (touched.some((item) => structuralKinds.has(item.kind))) {
+      const allRows = await requestToPromise(
+        entityStore.index('byProject').getAll(IDBKeyRange.only(projectId)) as IDBRequest<EntityRow[]>
+      )
+      const entities = emptyEntities()
+      for (const entityRow of allRows) {
+        const collection = ENTITY_KIND_TO_COLLECTION[entityRow.kind as EntityKind]
+        if (collection) (entities[collection] as unknown as unknown[]).push(entityRow.data)
+      }
+      const projectForValidation: Project = {
+        formatVersion: 1,
+        id: row.id,
+        name: row.name,
+        description: row.description,
+        settings: row.settings,
+        entities,
+        assetIndex: [],
+        createdAt: row.createdAt,
+        updatedAt: row.updatedAt,
+        revision: row.revision
+      }
+      const issues = validateContentBatch(projectForValidation, { ...batch, patches, puts, deletes })
+      if (issues.length > 0) {
+        tx.abort()
+        throw new ContentValidationError(issues)
+      }
+    }
+
+    const committedAt = nowIso()
+    const revision = row.revision + 1
+    const indexCache = new Map<string, ContentIndexRow | null>()
+    const readIndexRow = async (kind: string, id: string): Promise<ContentIndexRow | null> => {
+      const key = `${kind}:${id}`
+      if (indexCache.has(key)) return indexCache.get(key) ?? null
+      const found = await requestToPromise(
+        indexStore.get([projectId, kind, id]) as IDBRequest<ContentIndexRow | undefined>
+      )
+      const value = found ?? null
+      indexCache.set(key, value)
+      return value
+    }
+    const putIndexRow = async (indexRow: ContentIndexRow): Promise<void> => {
+      indexCache.set(`${indexRow.kind}:${indexRow.id}`, indexRow)
+      await requestToPromise(indexStore.put(indexRow))
+    }
+
+    let liveDelta = 0
+    for (const put of puts) {
+      const entity = { ...structuredClone(put.entity), revision, updatedAt: committedAt } as Entity
+      await requestToPromise(
+        entityStore.put({ projectId, kind: put.kind, id: entity.id, data: entity })
+      )
+      afterEntities.set(`${put.kind}:${entity.id}`, entity)
+    }
+    for (const patch of patches) {
+      const key = `${patch.kind}:${patch.id}`
+      const base = (afterEntities.get(key) ?? beforeEntities.get(key)) as Entity | undefined
+      if (!base) {
+        tx.abort()
+        throw new StoreNotFoundError(patch.kind, patch.id)
+      }
+      const merged = applyEntityPatch(base, patch, committedAt) as unknown as Record<string, unknown>
+      const entity = { ...merged, id: patch.id, revision, updatedAt: committedAt } as unknown as Entity
+      await requestToPromise(entityStore.put({ projectId, kind: patch.kind, id: patch.id, data: entity }))
+      afterEntities.set(key, entity)
+    }
+    for (const del of deletes) {
+      await requestToPromise(entityStore.delete([projectId, del.kind, del.id]))
+      afterEntities.set(`${del.kind}:${del.id}`, undefined)
+    }
+    const countable = (kind: string): boolean =>
+      kind !== 'work' && kind !== 'workNode'
+    for (const item of touched) {
+      if (!countable(item.kind)) continue
+      const key = `${item.kind}:${item.id}`
+      const before = beforeEntities.get(key)
+      const after = afterEntities.get(key)
+      const wasLive = Boolean(before && !before.deletedAt)
+      const isLive = Boolean(after && !after.deletedAt)
+      if (wasLive && !isLive) liveDelta -= 1
+      else if (!wasLive && isLive) liveDelta += 1
+    }
+
+    // 更新索引行
+    for (const item of touched) {
+      const key = `${item.kind}:${item.id}`
+      const after = afterEntities.get(key)
+      if (!after) {
+        await requestToPromise(indexStore.delete([projectId, item.kind, item.id]))
+        indexCache.set(key, null)
+        continue
+      }
+      if (item.kind === 'work') {
+        await putIndexRow(buildWorkIndexRow(projectId, after as unknown as ProjectShell['works'][number]))
+      } else if (item.kind === 'chartTemplate') {
+        await putIndexRow(buildChartTemplateIndexRow(projectId, after as unknown as ChartTemplate))
+      } else if (isArticleKind(item.kind)) {
+        await putIndexRow(
+          buildArticleIndexRow(projectId, item.kind, after as unknown as DocumentDoc | WorldEntry | Currency | ChartEntry)
+        )
+      } else if (item.kind === 'workNode') {
+        const node = after as unknown as WorkNode
+        let targetRow: ContentIndexRow | null = null
+        if (node.nodeType === 'article' && node.targetKind && node.targetId) {
+          targetRow = await readIndexRow(node.targetKind, node.targetId)
+        }
+        await putIndexRow(buildNodeIndexRow(projectId, node, targetRow ?? undefined))
+      }
+    }
+
+    // 刷新指向被改文章的节点摘要快照
+    const touchedNodeIds = new Set<string>()
+    for (const item of touched) {
+      if (item.kind === 'workNode') touchedNodeIds.add(item.id)
+      if (!isArticleKind(item.kind)) continue
+      const afterRow = indexCache.get(`${item.kind}:${item.id}`) ?? null
+      const nodeRows = await requestToPromise(
+        indexStore.index('byTarget').getAll([projectId, item.kind, item.id]) as IDBRequest<
+          ContentIndexRow[]
+        >
+      )
+      for (const nodeRow of nodeRows) {
+        if (nodeRow.kind !== 'workNode') continue
+        if (nodeRow.targetKind !== item.kind || nodeRow.targetId !== item.id) continue
+        const updated: ContentIndexRow = { ...nodeRow }
+        if (afterRow) {
+          updated.targetTitle = afterRow.title
+          updated.targetSummary = afterRow.summary
+          updated.targetStatus = afterRow.status
+          updated.targetTags = afterRow.tags
+          updated.targetCategoryId = afterRow.categoryId
+          updated.targetWordCount = afterRow.wordCount
+          updated.targetUpdatedAt = afterRow.updatedAt
+          updated.targetRevision = afterRow.revision
+          if (afterRow.deletedAt) updated.targetDeletedAt = afterRow.deletedAt
+          else delete updated.targetDeletedAt
+          if (item.kind === 'currency' && afterRow.currencyJson) {
+            updated.targetCurrency = afterRow.currencyJson
+          }
+        } else {
+          delete updated.targetDeletedAt
+          updated.targetTitle = ''
+          updated.targetSummary = ''
+          updated.targetStatus = ''
+          updated.targetTags = []
+          updated.targetCategoryId = ''
+          updated.targetWordCount = 0
+          updated.targetUpdatedAt = committedAt
+          updated.targetRevision = 0
+          delete updated.targetCurrency
+        }
+        await putIndexRow(updated)
+        touchedNodeIds.add(updated.id)
+      }
+    }
+
+    // 项目行
+    const nextSettings = batch.settings ? { ...row.settings, ...batch.settings } : row.settings
+    const nextRow: ProjectRow = {
+      ...row,
+      ...(batch.project?.name ? { name: batch.project.name.trim() } : {}),
+      ...(batch.project?.description !== undefined ? { description: batch.project.description } : {}),
+      settings: nextSettings,
+      revision,
+      updatedAt: committedAt,
+      contentVersion: 4,
+      entityCount: (row.entityCount ?? countEntities({ entities: emptyEntities() } as Project)) + liveDelta
+    }
+    if (batch.project?.coverAssetId === null) delete nextRow.coverAssetId
+    else if (typeof batch.project?.coverAssetId === 'string') {
+      nextRow.coverAssetId = batch.project.coverAssetId
+    }
+    await requestToPromise(projectStore.put(nextRow))
+
+    // 搜索分片局部更新
+    const searchableKinds = new Set(['document', 'worldEntry', 'currency', 'chart', 'chartTemplate', 'character', 'event', 'map'])
+    const dirtyShards = new Map<number, string[]>()
+    for (const item of touched) {
+      if (!searchableKinds.has(item.kind)) continue
+      const docId = `${item.kind}:${item.id}`
+      const shard = shardOf(docId, SEARCH_SHARD_COUNT)
+      const bucket = dirtyShards.get(shard)
+      if (bucket) bucket.push(docId)
+      else dirtyShards.set(shard, [docId])
+    }
+    if (dirtyShards.size > 0) {
+      const templates = afterEntities.size > 0
+        ? await (async () => {
+            const rows = await requestToPromise(
+              indexStore.index('byProjectKind').getAll([projectId, 'chartTemplate']) as IDBRequest<
+                ContentIndexRow[]
+              >
+            )
+            const result: ChartTemplate[] = []
+            for (const templateRow of rows) {
+              if (templateRow.id) {
+                const er = await requestToPromise(
+                  entityStore.get([projectId, 'chartTemplate', templateRow.id]) as IDBRequest<
+                    EntityRow | undefined
+                  >
+                )
+                if (er) result.push(er.data as ChartTemplate)
+              }
+            }
+            return result
+          })()
+        : []
+      for (const [shard, docIds] of dirtyShards) {
+        const existing = await requestToPromise(
+          shardStore.get([projectId, shard]) as IDBRequest<SearchShardRow | undefined>
+        )
+        const affected = new Set(docIds)
+        const docs = (existing?.docs ?? []).filter((doc) => !affected.has(doc.id))
+        for (const item of touched) {
+          if (!searchableKinds.has(item.kind)) continue
+          const docId = `${item.kind}:${item.id}`
+          if (shardOf(docId, SEARCH_SHARD_COUNT) !== shard || !affected.has(docId)) continue
+          const after = afterEntities.get(`${item.kind}:${item.id}`)
+          if (!after) continue
+          const doc = buildSearchDocForEntity(item.kind, after, templates)
+          if (doc) docs.push(doc)
+        }
+        await requestToPromise(
+          shardStore.put({ projectId, shard, docs, updatedAt: committedAt } satisfies SearchShardRow)
+        )
+      }
+    }
+
+    // 链接索引更新
+    for (const item of touched) {
+      if (!isArticleKind(item.kind)) continue
+      const sourceKeys = await requestToPromise(
+        linkStore
+          .index('bySource')
+          .getAllKeys([projectId, item.kind, item.id]) as IDBRequest<IDBValidKey[]>
+      )
+      for (const key of sourceKeys) linkStore.delete(key)
+      const after = afterEntities.get(`${item.kind}:${item.id}`)
+      if (after) {
+        for (const linkRow of buildLinkRowsForEntity(projectId, item.kind, after)) {
+          linkStore.put(linkRow)
+        }
+      }
+    }
+
+    // 提交记录与分支
+    const changes = buildContentCommitChanges(beforeEntities, afterEntities, nextSettings)
+    if (batch.settings) changes.push({ kind: 'settings', id: 'settings', label: '工程设置', action: 'modified' })
+    if (batch.project) changes.push({ kind: 'meta', id: 'meta', label: '工程信息', action: 'modified' })
+    const recordBatch: CommitBatch = {
+      baseRevision: row.revision,
+      puts: [],
+      deletes: [],
+      ...(batch.branchId ?? batch.commit?.branchId
+        ? { branchId: batch.branchId ?? batch.commit?.branchId }
+        : {}),
+      commit: {
+        source: batch.commit?.source ?? 'local',
+        ...(batch.commit?.label ? { label: batch.commit.label } : {}),
+        ...(batch.commit?.branchId ? { branchId: batch.commit.branchId } : {}),
+        changes
+      }
+    }
+    await requestToPromise(
+      commitStore.put(
+        buildCommitRecord({ projectId, revision, createdAt: committedAt, batch: recordBatch })
+      )
+    )
+    await this.touchBranchTx(tx, projectId, batch.branchId ?? batch.commit?.branchId, revision, row.revision)
+    await this.pruneCommits(tx, projectId)
+
+    const entityRevisions: Record<string, number> = {}
+    for (const item of touched) {
+      if (afterEntities.get(`${item.kind}:${item.id}`)) {
+        entityRevisions[`${item.kind}:${item.id}`] = revision
+      }
+    }
+    const summaries: ContentNodeSummary[] = []
+    const summarized = new Set<string>()
+    for (const nodeId of touchedNodeIds) {
+      const nodeRow = await readIndexRow('workNode', nodeId)
+      if (!nodeRow) continue
+      const childRows = await requestToPromise(
+        indexStore
+          .index('byWorkParentOrder')
+          .getAll(
+            IDBKeyRange.bound(
+              [projectId, nodeRow.workId ?? '', nodeId],
+              [projectId, nodeRow.workId ?? '', nodeId, Number.MAX_SAFE_INTEGER, '\uffff']
+            )
+          ) as IDBRequest<ContentIndexRow[]>
+      )
+      const childCount = childRows.filter((item) => !item.deletedAt).length
+      summaries.push(indexRowToSummary(nodeRow, childCount))
+      summarized.add(`workNode:${nodeId}`)
+    }
+    for (const item of touched) {
+      if (!isArticleKind(item.kind)) continue
+      const key = `${item.kind}:${item.id}`
+      const articleRow = indexCache.get(key) ?? null
+      if (!articleRow) continue
+      if (summarized.has(`article:${key}`)) continue
+      const nodeRows = await requestToPromise(
+        indexStore.index('byTarget').getAll([projectId, item.kind, item.id]) as IDBRequest<
+          ContentIndexRow[]
+        >
+      )
+      const liveNodes = nodeRows.filter(
+        (nodeRow) => nodeRow.kind === 'workNode' && nodeRow.nodeType === 'article' && !nodeRow.deletedAt
+      )
+      if (liveNodes.length === 0) {
+        if (!summarized.has(`article:${key}`)) {
+          summaries.push(indexRowToSummary(articleRow, 0))
+          summarized.add(`article:${key}`)
+        }
+      }
+    }
+
+    await transactionDone(tx)
+    return { revision, committedAt, entityRevisions, summaries }
+  }
+
+  async searchArticles(projectId: string, query: ContentSearchQuery): Promise<ContentSearchResult> {
+    await this.ensureContentMigrated(projectId)
+    const needle = query.q.trim()
+    if (!needle) return { items: [] }
+    const db = await this.db()
+    const tx = db.transaction([SEARCH_SHARDS, CONTENT_INDEX], 'readonly')
+    const shardRows = await requestToPromise(
+      tx.objectStore(SEARCH_SHARDS).index('byProject').getAll(IDBKeyRange.only(projectId)) as IDBRequest<
+        SearchShardRow[]
+      >
+    )
+    const docs = shardRows.flatMap((shard) => shard.docs ?? [])
+    const indexRows = await requestToPromise(
+      tx.objectStore(CONTENT_INDEX).index('byProject').getAll(IDBKeyRange.only(projectId)) as IDBRequest<
+        ContentIndexRow[]
+      >
+    )
+    const rowMap = new Map(indexRows.map((item) => [`${item.kind}:${item.id}`, item]))
+    const nodeRows = indexRows.filter((item) => item.kind === 'workNode' && !item.deletedAt)
+    const scored = searchDocsBySubstring(docs, needle)
+    const results: Array<{ item: SearchResultItem; score: number }> = []
+    for (const { doc, score } of scored) {
+      if (query.kind && doc.kind !== query.kind) continue
+      const key = `${doc.kind}:${doc.refId}`
+      const articleRow = rowMap.get(key)
+      if (!articleRow) continue
+      let workId: string | undefined
+      let nodeId: string | undefined
+      if (isArticleKind(doc.kind)) {
+        const node = nodeRows.find(
+          (item) => item.targetKind === doc.kind && item.targetId === doc.refId
+        )
+        if (query.workId) {
+          if (!node || node.workId !== query.workId) continue
+        }
+        if (node) {
+          workId = node.workId
+          nodeId = node.id
+        }
+      } else if (query.workId) {
+        continue
+      }
+      results.push({
+        score,
+        item: {
+          kind: doc.kind,
+          id: doc.refId,
+          title: doc.title,
+          snippet: truncate([doc.subtitle, doc.text].filter(Boolean).join(' · '), 120),
+          updatedAt: articleRow.updatedAt,
+          ...(workId ? { workId } : {}),
+          ...(nodeId ? { nodeId } : {})
+        }
+      })
+    }
+    results.sort(
+      (a, b) =>
+        b.score - a.score ||
+        b.item.updatedAt.localeCompare(a.item.updatedAt) ||
+        a.item.id.localeCompare(b.item.id)
+    )
+    const limit = Math.max(1, Math.min(100, Math.floor(query.limit ?? 30)))
+    let offset = 0
+    if (query.cursor) {
+      try {
+        const padded = query.cursor
+          .replace(/-/g, '+')
+          .replace(/_/g, '/')
+          .padEnd(Math.ceil(query.cursor.length / 4) * 4, '=')
+        const binary = atob(padded)
+        const bytes = new Uint8Array(binary.length)
+        for (let i = 0; i < binary.length; i += 1) bytes[i] = binary.charCodeAt(i)
+        const parsed = JSON.parse(new TextDecoder().decode(bytes)) as { o?: number }
+        if (typeof parsed.o === 'number' && parsed.o >= 0) offset = Math.floor(parsed.o)
+      } catch {
+        offset = 0
+      }
+    }
+    const page = results.slice(offset, offset + limit)
+    let nextCursor: string | undefined
+    if (results.length > offset + limit) {
+      const json = JSON.stringify({ o: offset + limit })
+      let binary = ''
+      for (const byte of new TextEncoder().encode(json)) binary += String.fromCharCode(byte)
+      nextCursor = btoa(binary).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/g, '')
+    }
+    return {
+      items: page.map((entry) => entry.item),
+      ...(nextCursor ? { nextCursor } : {})
+    }
+  }
+
+  async backlinks(
+    projectId: string,
+    target: { kind: EntityKind; id?: string; title?: string }
+  ): Promise<ContentNodeSummary[]> {
+    await this.ensureContentMigrated(projectId)
+    const db = await this.db()
+    const tx = db.transaction([CONTENT_INDEX, LINK_INDEX], 'readonly')
+    const indexStore = tx.objectStore(CONTENT_INDEX)
+    const linkStore = tx.objectStore(LINK_INDEX)
+    let title = target.title
+    if (!title && target.id) {
+      const targetRow = await requestToPromise(
+        indexStore.get([projectId, target.kind, target.id]) as IDBRequest<ContentIndexRow | undefined>
+      )
+      title = targetRow?.title
+    }
+    const keys = new Set<string>()
+    if (target.id) keys.add(`${target.kind}:${target.id}`)
+    if (title) keys.add(`title:${normalizeTitle(title)}`)
+    const sourceMap = new Map<string, { kind: string; id: string }>()
+    for (const targetKey of keys) {
+      const linkRows = await requestToPromise(
+        linkStore
+          .index('byProjectTarget')
+          .getAll(
+            IDBKeyRange.bound(
+              [projectId, targetKey],
+              [projectId, targetKey, '\uffff', '\uffff']
+            )
+          ) as IDBRequest<LinkIndexRow[]>
+      )
+      for (const linkRow of linkRows) {
+        if (linkRow.sourceKind === target.kind && linkRow.sourceId === target.id) continue
+        sourceMap.set(`${linkRow.sourceKind}:${linkRow.sourceId}`, {
+          kind: linkRow.sourceKind,
+          id: linkRow.sourceId
+        })
+      }
+    }
+    const results: ContentNodeSummary[] = []
+    for (const source of sourceMap.values()) {
+      const articleRow = await requestToPromise(
+        indexStore.get([projectId, source.kind, source.id]) as IDBRequest<ContentIndexRow | undefined>
+      )
+      if (!articleRow || articleRow.deletedAt) continue
+      const nodeRows = await requestToPromise(
+        indexStore.index('byTarget').getAll([projectId, source.kind, source.id]) as IDBRequest<
+          ContentIndexRow[]
+        >
+      )
+      const nodeRow = nodeRows.find((item) => item.kind === 'workNode' && !item.deletedAt)
+      if (nodeRow) {
+        const childRows = await requestToPromise(
+          indexStore
+            .index('byWorkParentOrder')
+            .getAll(
+              IDBKeyRange.bound(
+                [projectId, nodeRow.workId ?? '', nodeRow.id],
+                [projectId, nodeRow.workId ?? '', nodeRow.id, Number.MAX_SAFE_INTEGER, '\uffff']
+              )
+            ) as IDBRequest<ContentIndexRow[]>
+        )
+        results.push(indexRowToSummary(nodeRow, childRows.filter((item) => !item.deletedAt).length))
+      } else {
+        results.push(indexRowToSummary(articleRow, 0))
+      }
+    }
+    return results.sort((a, b) => b.updatedAt.localeCompare(a.updatedAt))
+  }
+
+  async listChartTemplates(projectId: string): Promise<ChartTemplate[]> {
+    await this.ensureContentMigrated(projectId)
+    const db = await this.db()
+    const tx = db.transaction([CONTENT_INDEX, ENTITIES], 'readonly')
+    const rows = await requestToPromise(
+      tx
+        .objectStore(CONTENT_INDEX)
+        .index('byProjectKind')
+        .getAll([projectId, 'chartTemplate']) as IDBRequest<ContentIndexRow[]>
+    )
+    const result: ChartTemplate[] = []
+    for (const row of rows) {
+      if (row.deletedAt) continue
+      const entityRow = await requestToPromise(
+        tx.objectStore(ENTITIES).get([projectId, 'chartTemplate', row.id]) as IDBRequest<
+          EntityRow | undefined
+        >
+      )
+      if (entityRow) result.push(structuredClone(entityRow.data as ChartTemplate))
+    }
+    return result.sort(
+      (a, b) => b.updatedAt.localeCompare(a.updatedAt) || a.title.localeCompare(b.title, 'zh-CN')
+    )
+  }
+
+  async listCharts(projectId: string, query: ChartsQuery = {}): Promise<ChartEntry[]> {
+    await this.ensureContentMigrated(projectId)
+    const db = await this.db()
+    const tx = db.transaction([CONTENT_INDEX, ENTITIES], 'readonly')
+    const rows = await requestToPromise(
+      tx.objectStore(CONTENT_INDEX).index('byProjectKind').getAll([projectId, 'chart']) as IDBRequest<
+        ContentIndexRow[]
+      >
+    )
+    const filtered = rows.filter((row) => {
+      if (!query.includeDeleted && row.deletedAt) return false
+      if (query.templateId && (row.templateId ?? '') !== query.templateId) return false
+      if (query.standaloneOnly && row.chartTargetKey) return false
+      if (query.targetKind && row.targetKind !== query.targetKind) return false
+      if (query.targetId && row.targetId !== query.targetId) return false
+      return true
+    })
+    const result: ChartEntry[] = []
+    for (const row of filtered) {
+      const entityRow = await requestToPromise(
+        tx.objectStore(ENTITIES).get([projectId, 'chart', row.id]) as IDBRequest<EntityRow | undefined>
+      )
+      if (entityRow) result.push(structuredClone(entityRow.data as ChartEntry))
+    }
+    return result
+  }
+
+  async saveArticleDraft(projectId: string, draft: ContentDraft): Promise<void> {
+    const db = await this.db()
+    const tx = db.transaction(CONTENT_DRAFTS, 'readwrite')
+    tx.objectStore(CONTENT_DRAFTS).put(draft)
+    await transactionDone(tx)
+  }
+
+  async readArticleDraft(
+    projectId: string,
+    kind: string,
+    id: string
+  ): Promise<ContentDraft | undefined> {
+    const db = await this.db()
+    const row = await requestToPromise(
+      db
+        .transaction(CONTENT_DRAFTS, 'readonly')
+        .objectStore(CONTENT_DRAFTS)
+        .get([projectId, kind, id]) as IDBRequest<ContentDraft | undefined>
+    )
+    return row
+  }
+
+  async deleteArticleDraft(projectId: string, kind: string, id: string): Promise<void> {
+    const db = await this.db()
+    const tx = db.transaction(CONTENT_DRAFTS, 'readwrite')
+    tx.objectStore(CONTENT_DRAFTS).delete([projectId, kind, id])
+    await transactionDone(tx)
+  }
+
+  async deleteProjectDrafts(projectId: string): Promise<void> {
+    const db = await this.db()
+    const tx = db.transaction(CONTENT_DRAFTS, 'readwrite')
+    const store = tx.objectStore(CONTENT_DRAFTS)
+    const keys = await requestToPromise(
+      store.index('byProject').getAllKeys(IDBKeyRange.only(projectId)) as IDBRequest<IDBValidKey[]>
+    )
+    for (const key of keys) store.delete(key)
+    await transactionDone(tx)
   }
 
   async getUsage(): Promise<{ bytes: number; quota?: number }> {    const db = await this.db()

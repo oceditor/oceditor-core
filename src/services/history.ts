@@ -40,7 +40,12 @@ const SCALAR_FIELDS: Record<keyof typeof ENTITY_KIND_TO_COLLECTION, string[]> = 
   relation: ['from', 'to', 'typeId', 'label', 'directed', 'notes', 'strength', 'tags'],
   event: ['title', 'date', 'importance', 'tags', 'entityRefs'],
   map: ['name', 'imageAssetId', 'width', 'height', 'markers'],
-  document: ['title', 'parentId', 'order', 'status', 'tags', 'entityRefs', 'summary']
+  document: ['title', 'parentId', 'order', 'status', 'tags', 'entityRefs', 'summary'],
+  work: ['kind', 'title', 'description', 'icon', 'color', 'order', 'status', 'articleKind', 'views', 'defaultViewId'],
+  workNode: ['workId', 'nodeType', 'targetKind', 'targetId', 'parentId', 'order', 'title', 'description', 'icon', 'color'],
+  currency: ['title', 'code', 'symbol', 'description', 'anchors', 'customRates', 'tags', 'status'],
+  chartTemplate: ['title', 'description', 'dimensions', 'style', 'tags', 'status'],
+  chart: ['title', 'templateId', 'dimensions', 'target', 'values', 'note', 'tags', 'status']
 }
 
 /** 富文本正文只记录字数变化，避免历史表膨胀。 */
@@ -50,7 +55,12 @@ const TEXT_FIELDS: Record<keyof typeof ENTITY_KIND_TO_COLLECTION, string[]> = {
   relation: [],
   event: ['descriptionText'],
   map: [],
-  document: ['contentText']
+  document: ['contentText'],
+  work: [],
+  workNode: [],
+  currency: ['bodyText'],
+  chartTemplate: [],
+  chart: []
 }
 
 type UnknownRecord = Record<string, unknown>

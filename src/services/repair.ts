@@ -41,6 +41,16 @@ function isSafePath(path: string, message: string): boolean {
   if (path.endsWith('.linkedEntityRefs') || path.endsWith('.entityRefs')) return true
   if (/^relations\.[^.]+$/.test(path)) return true
   if (message.includes('关系类型不存在')) return true
+  if (path.startsWith('workNodes.')) return true
+  if (path.startsWith('currencies.')) return true
+  if (path.startsWith('charts.')) {
+    if (path.endsWith('.templateId')) return true
+    if (path.endsWith('.target')) return true
+    if (path.includes('.values')) return true
+    // 重复绑定由用户决定保留哪条
+    return false
+  }
+  if (path.startsWith('chartTemplates.')) return false
   return false
 }
 
@@ -198,6 +208,131 @@ export function repairProject(project: Project, safeOnly = true): RepairResult {
       }
       continue
     }
+    if (collection === 'workNodes') {
+      const node = next.entities.workNodes?.find((item) => item.id === id)
+      if (!node || node.deletedAt) continue
+      if (field === 'parentId') {
+        delete node.parentId
+        node.updatedAt = at
+        fixed += 1
+        continue
+      }
+      if (field === 'targetId' || field === 'targetKind' || field === 'workId') {
+        const work = next.entities.works?.find((item) => item.id === node.workId && !item.deletedAt)
+        const known = knownRefs(next)
+        const missingTarget =
+          node.nodeType === 'article' &&
+          (!node.targetKind || !node.targetId || !known(node.targetKind, node.targetId))
+        const disallowed =
+          Boolean(work) &&
+          node.nodeType === 'article' &&
+          node.targetKind !== undefined &&
+          work !== undefined &&
+          !['novel', 'worldbook', 'setting', 'characterbook', 'chronicle', 'custom'].includes(work.kind)
+        const duplicate =
+          node.nodeType === 'article' &&
+          node.targetKind &&
+          node.targetId &&
+          (next.entities.workNodes ?? []).some(
+            (other) =>
+              other.id !== node.id &&
+              !other.deletedAt &&
+              other.targetKind === node.targetKind &&
+              other.targetId === node.targetId
+          )
+        if (missingTarget || disallowed || duplicate || !work) {
+          node.deletedAt = at
+          node.updatedAt = at
+          fixed += 1
+        }
+      }
+      continue
+    }
+    if (collection === 'currencies') {
+      const currency = next.entities.currencies?.find((item) => item.id === id)
+      if (!currency || currency.deletedAt) continue
+      const ids = new Set(
+        (next.entities.currencies ?? []).filter((item) => !item.deletedAt).map((item) => item.id)
+      )
+      const seenCustom = new Set<string>()
+      const keptAnchors = currency.anchors.filter((anchor) => {
+        if (anchor.type === 'currency') {
+          if (anchor.targetCurrencyId === currency.id || !ids.has(anchor.targetCurrencyId)) return false
+          return Number.isFinite(anchor.rate) && anchor.rate > 0
+        }
+        if (!anchor.name.trim()) return false
+        if (!Number.isFinite(anchor.quantityPerUnit) || anchor.quantityPerUnit <= 0) return false
+        if (anchor.price) {
+          if (!Number.isFinite(anchor.price.amount) || anchor.price.amount <= 0) return false
+          if (anchor.price.currency.type === 'world') {
+            const target = anchor.price.currency.currencyId
+            if (target === currency.id || !ids.has(target)) return false
+          } else if (!anchor.price.currency.code.trim()) return false
+        }
+        return true
+      })
+      const keptRates = currency.customRates.filter((rate) => {
+        if (rate.targetCurrencyId === currency.id || !ids.has(rate.targetCurrencyId)) return false
+        if (!Number.isFinite(rate.rate) || rate.rate <= 0) return false
+        if (seenCustom.has(rate.targetCurrencyId)) return false
+        seenCustom.add(rate.targetCurrencyId)
+        return true
+      })
+      if (keptAnchors.length !== currency.anchors.length || keptRates.length !== currency.customRates.length) {
+        currency.anchors = keptAnchors
+        currency.customRates = keptRates
+        currency.updatedAt = at
+        fixed += 1
+      }
+      continue
+    }
+    if (collection === 'charts') {
+      const chart = next.entities.charts?.find((item) => item.id === id)
+      if (!chart || chart.deletedAt) continue
+      if (field === 'templateId') {
+        const template = (next.entities.chartTemplates ?? []).find((item) => item.id === chart.templateId)
+        if (chart.templateId && (!template || template.deletedAt)) {
+          delete chart.templateId
+          chart.updatedAt = at
+          fixed += 1
+        }
+        continue
+      }
+      if (field === 'target') {
+        if (chart.target) {
+          const known = knownRefs(next)
+          if (!known(chart.target.kind, chart.target.id)) {
+            delete chart.target
+            chart.updatedAt = at
+            fixed += 1
+          }
+        }
+        continue
+      }
+      if (field === 'values') {
+        const template = chart.templateId
+          ? (next.entities.chartTemplates ?? []).find((item) => item.id === chart.templateId && !item.deletedAt)
+          : undefined
+        const dimensions = template ? template.dimensions : chart.dimensions
+        let changed = false
+        for (const dimension of dimensions) {
+          const value = chart.values[dimension.id]
+          if (value === undefined) continue
+          if (!Number.isFinite(value) || value < 0) {
+            chart.values[dimension.id] = 0
+            changed = true
+          } else if (value > dimension.max) {
+            chart.values[dimension.id] = dimension.max
+            changed = true
+          }
+        }
+        if (changed) {
+          chart.updatedAt = at
+          fixed += 1
+        }
+      }
+      continue
+    }
   }
 
   if (fixed > 0) {
@@ -220,12 +355,16 @@ function knownRefs(project: Project): (kind: string, id: string) => boolean {
   const docIds = new Set(project.entities.documents.filter((d) => !isDeleted(d)).map((d) => d.id))
   const eventIds = new Set(project.entities.events.filter((e) => !isDeleted(e)).map((e) => e.id))
   const mapIds = new Set(project.entities.maps.filter((m) => !isDeleted(m)).map((m) => m.id))
+  const currencyIds = new Set((project.entities.currencies ?? []).filter((c) => !isDeleted(c)).map((c) => c.id))
+  const chartIds = new Set((project.entities.charts ?? []).filter((c) => !isDeleted(c)).map((c) => c.id))
   return (kind: string, id: string): boolean => {
     if (kind === 'character') return characterIds.has(id)
     if (kind === 'worldEntry') return entryIds.has(id)
     if (kind === 'document') return docIds.has(id)
     if (kind === 'event') return eventIds.has(id)
     if (kind === 'map') return mapIds.has(id)
+    if (kind === 'currency') return currencyIds.has(id)
+    if (kind === 'chart') return chartIds.has(id)
     return false
   }
 }

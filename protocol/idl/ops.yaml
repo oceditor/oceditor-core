@@ -79,6 +79,16 @@ ops:
   # 审计日志：服务器级（server.audit.read）与工程级（仅工程 owner；server_admin 不再有跨工程特权）
   admin.audit.list: 62
   projects.audit.list: 63
+  # 内容按需加载与增量提交：作品/文章树/货币/五维图
+  content.shell: 64
+  content.list: 65
+  content.get: 66
+  content.commit: 67
+  content.search: 68
+  content.locate: 69
+  content.backlinks: 70
+  content.chartTemplates: 71
+  content.charts: 72
 
 # 传输形态：request=一问一答；upload=REQ 开始 + STREAM 上行；download=REQ 开始 + STREAM 下行
 forms:
@@ -114,6 +124,14 @@ readOnly:
   - projects.members.candidates
   - admin.audit.list
   - projects.audit.list
+  - content.shell
+  - content.list
+  - content.get
+  - content.search
+  - content.locate
+  - content.backlinks
+  - content.chartTemplates
+  - content.charts
 
 # op 权限与作用域声明（全量必填，codegen 强制校验，禁止默认放行）。
 # scope: auth | global | project | server
@@ -185,6 +203,15 @@ opMeta:
   projects.members.candidates: { scope: project, access: owner, field: id, permission: project.owner, resultKind: collection }
   admin.audit.list: { scope: server, permission: server.audit.read, resultKind: collection }
   projects.audit.list: { scope: project, access: owner, field: id, permission: project.owner, resultKind: collection }
+  content.shell: { scope: project, access: read, field: id, permission: project.read, resultKind: single }
+  content.list: { scope: project, access: read, field: id, permission: project.read, resultKind: collection }
+  content.get: { scope: project, access: read, field: id, permission: project.read, resultKind: single }
+  content.commit: { scope: project, access: write, field: id, permission: project.write, resultKind: single }
+  content.search: { scope: project, access: read, field: id, permission: project.read, resultKind: collection }
+  content.locate: { scope: project, access: read, field: id, permission: project.read, resultKind: single }
+  content.backlinks: { scope: project, access: read, field: id, permission: project.read, resultKind: collection }
+  content.chartTemplates: { scope: project, access: read, field: id, permission: project.read, resultKind: collection }
+  content.charts: { scope: project, access: read, field: id, permission: project.read, resultKind: collection }
 
 # 幂等标注：网络重试安全（flagsB.IDEMPOTENT 由服务端在 RES 上声明；客户端 REQ 不得置位）
 idempotent:
@@ -211,3 +238,11 @@ idempotent:
   - projects.members.candidates
   - admin.audit.list
   - projects.audit.list
+  - content.shell
+  - content.list
+  - content.get
+  - content.search
+  - content.locate
+  - content.backlinks
+  - content.chartTemplates
+  - content.charts

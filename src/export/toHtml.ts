@@ -1,6 +1,10 @@
-import type { Project } from '../schema'
+import type { ChartEntry, ChartTemplate, Project, WorkNode } from '../schema'
 import { formatEventDate } from '../services/timeline'
 import { withoutTrashed } from '../services/trash'
+import { migrateProjectContent } from '../services/contentMigration'
+import { currencyMatrix, formatRate } from '../services/currency'
+import { radarGeometry, resolveChartDimensions } from '../services/charts'
+import { buildTree } from '../services/workTree'
 import { blocksToHtml } from './renderBlocks'
 import { escapeHtml } from '../utils/text'
 
@@ -43,8 +47,30 @@ th, td { border-bottom:1px solid var(--line); text-align:left; padding:8px 10px;
 }
 `
 
+function chartSvg(chart: ChartEntry, templates: ChartTemplate[]): string {
+  const template = chart.templateId ? templates.find((item) => item.id === chart.templateId) : undefined
+  const dimensions = resolveChartDimensions(chart, template)
+  const geometry = radarGeometry(dimensions, chart.values, 260, 42, template?.style)
+  const parts: string[] = []
+  for (const ring of geometry.grid) {
+    parts.push(`<path d="${ring.path}" fill="none" stroke="#e6e1d8" stroke-width="1" />`)
+  }
+  for (const axis of geometry.axes) {
+    parts.push(`<line x1="${geometry.center.x}" y1="${geometry.center.y}" x2="${axis.x === axis.x ? (geometry.center.x + Math.cos(axis.angle) * geometry.radius).toFixed(2) : geometry.center.x}" y2="${(geometry.center.y + Math.sin(axis.angle) * geometry.radius).toFixed(2)}" stroke="#e6e1d8" stroke-width="1" />`)
+  }
+  if (geometry.dataPath) {
+    parts.push(`<path d="${geometry.dataPath}" fill="rgba(138,90,59,0.22)" stroke="#8a5a3b" stroke-width="2" />`)
+  }
+  for (const axis of geometry.axes) {
+    parts.push(
+      `<text x="${axis.labelX.toFixed(2)}" y="${axis.labelY.toFixed(2)}" font-size="10" text-anchor="middle" fill="#6f6a63">${escapeHtml(`${axis.label} ${axis.value}/${axis.max}`)}</text>`
+    )
+  }
+  return `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 ${geometry.size} ${geometry.size}" width="${geometry.size}" height="${geometry.size}" role="img" aria-label="${escapeHtml(chart.title)}">${parts.join('')}</svg>`
+}
+
 export function toHtml(projectInput: Project, options: HtmlExportOptions = {}): string {
-  const project = withoutTrashed(projectInput)
+  const project = withoutTrashed(migrateProjectContent(projectInput))
   const resolveAsset = (assetId: string) => options.assetUrls?.[assetId]
   const assetName = new Map(project.assetIndex.map((a) => [a.id, a.name]))
   const categoryName = new Map(project.settings.categories.map((c) => [c.id, c.name]))
@@ -138,6 +164,103 @@ export function toHtml(projectInput: Project, options: HtmlExportOptions = {}): 
       })
       .join('')
     sections.push(`<section id="relations"><h2>关系一览</h2><ul>${items}</ul></section>`)
+  }
+
+  // 作品目录树
+  const works = [...project.entities.works].sort((a, b) => a.order - b.order)
+  const nodeById = new Map(project.entities.workNodes.map((node) => [node.id, node]))
+  const docsById = new Map(project.entities.documents.map((item) => [item.id, item]))
+  const entriesById = new Map(project.entities.worldEntries.map((item) => [item.id, item]))
+  const currenciesById = new Map(project.entities.currencies.map((item) => [item.id, item]))
+  const chartsById = new Map(project.entities.charts.map((item) => [item.id, item]))
+  const nodeLabel = (node: WorkNode): string => {
+    if (node.nodeType === 'folder') return node.title?.trim() || '未命名目录'
+    if (node.targetKind === 'document') return docsById.get(node.targetId ?? '')?.title ?? '未命名文档'
+    if (node.targetKind === 'worldEntry') return entriesById.get(node.targetId ?? '')?.title ?? '未命名条目'
+    if (node.targetKind === 'currency') return currenciesById.get(node.targetId ?? '')?.title ?? '未命名货币'
+    if (node.targetKind === 'chart') return chartsById.get(node.targetId ?? '')?.title ?? '未命名五维图'
+    return '未命名'
+  }
+  if (works.length > 0) {
+    nav.push('<div class="group">作品</div>')
+    const workSections: string[] = []
+    for (const work of works) {
+      nav.push(`<a href="#work-${work.id}">${escapeHtml(work.title)}</a>`)
+      const tree = buildTree(project.entities.workNodes, work.id)
+      const renderTree = (items: typeof tree): string => {
+        if (items.length === 0) return ''
+        return `<ul>${items
+          .map((item) => {
+            const label = escapeHtml(nodeLabel(item.node))
+            const anchor =
+              item.node.nodeType === 'article'
+                ? `#${item.node.targetKind}-${item.node.targetId}`
+                : `#work-${work.id}-${item.node.id}`
+            return `<li><a href="${anchor}">${label}</a>${renderTree(item.children)}</li>`
+          })
+          .join('')}</ul>`
+      }
+      workSections.push(
+        `<section id="work-${work.id}"><h2>${escapeHtml(work.title)}</h2><div class="meta">${escapeHtml(work.kind)} · ${escapeHtml(work.articleKind)}</div>${renderTree(tree) || '<p class="empty">（暂无内容）</p>'}</section>`
+      )
+    }
+    sections.push(...workSections)
+  }
+
+  // 货币
+  if (project.entities.currencies.length > 0) {
+    nav.push('<div class="group">货币</div>')
+    nav.push('<a href="#currencies">货币与汇率</a>')
+    const rows = project.entities.currencies
+      .map((currency) => {
+        const anchors = currency.anchors
+          .map((anchor) =>
+            anchor.type === 'currency'
+              ? `1 ${currency.title} = ${formatRate(anchor.rate)} ${project.entities.currencies.find((item) => item.id === anchor.targetCurrencyId)?.title ?? anchor.targetCurrencyId}`
+              : `1 ${currency.title} = ${formatRate(anchor.quantityPerUnit)} ${escapeHtml(anchor.name)}${anchor.unit ? `（${escapeHtml(anchor.unit)}）` : ''}${
+                  anchor.price
+                    ? `，1 单位 = ${formatRate(anchor.price.amount)} ${
+                        anchor.price.currency.type === 'world'
+                          ? project.entities.currencies.find((item) => item.id === (anchor.price as { currency: { currencyId: string } }).currency.currencyId)?.title ?? ''
+                          : anchor.price.currency.code
+                      }`
+                    : ''
+                }`
+          )
+          .join('；')
+        const custom = currency.customRates
+          .map((rate) => `1 ${currency.title} = ${formatRate(rate.rate)} ${project.entities.currencies.find((item) => item.id === rate.targetCurrencyId)?.title ?? rate.targetCurrencyId}`)
+          .join('；')
+        return `<tr><td>${escapeHtml(currency.title)}</td><td>${escapeHtml([currency.code, currency.symbol].filter(Boolean).join(' / '))}</td><td>${anchors}</td><td>${escapeHtml(custom)}</td></tr>`
+      })
+      .join('')
+    const matrixRows = currencyMatrix(project.entities.currencies)
+      .map(
+        (cell) =>
+          `<tr><td>${escapeHtml(cell.fromTitle)}</td><td>${escapeHtml(cell.toTitle)}</td><td>${formatRate(cell.rate)}</td><td>${cell.source === 'custom' ? '自定义' : '锚定推导'}</td><td>${escapeHtml(cell.path.join(' → '))}</td></tr>`
+      )
+      .join('')
+    sections.push(`<section id="currencies"><h2>货币与汇率</h2><table><thead><tr><th>货币</th><th>代码/符号</th><th>锚定</th><th>自定义汇率</th></tr></thead><tbody>${rows}</tbody></table><h3>换算表</h3><table><thead><tr><th>从</th><th>到</th><th>汇率</th><th>来源</th><th>路径</th></tr></thead><tbody>${matrixRows}</tbody></table></section>`)
+  }
+
+  // 五维图
+  if (project.entities.chartTemplates.length > 0 || project.entities.charts.length > 0) {
+    nav.push('<a href="#charts">五维图</a>')
+    const templateCards = project.entities.chartTemplates
+      .map(
+        (template) =>
+          `<div class="card"><h3>${escapeHtml(template.title)}</h3><p class="meta">${template.dimensions.length} 个维度</p><p>${escapeHtml(template.description)}</p><p>${template.dimensions
+            .map((item) => `${escapeHtml(item.label)}（${formatRate(item.max)}）`)
+            .join('、')}</p></div>`
+      )
+      .join('')
+    const chartCards = project.entities.charts
+      .map((chart) => {
+        const target = chart.target ? `${chart.target.kind}:${chart.target.id}` : '单独条目'
+        return `<div class="card"><h3>${escapeHtml(chart.title)}</h3><p class="meta">绑定目标：${escapeHtml(target)}</p>${chartSvg(chart, project.entities.chartTemplates)}</div>`
+      })
+      .join('')
+    sections.push(`<section id="charts"><h2>五维图</h2>${templateCards}${chartCards}</section>`)
   }
 
   const fieldDefNote = fieldDefs.size > 0 ? '' : ''

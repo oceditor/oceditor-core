@@ -3,15 +3,22 @@ import type {
   AssetMeta,
   BranchInput,
   BranchPatch,
+  ChartEntry,
+  ChartTemplate,
   CommitRecord,
+  Currency,
+  DocumentDoc,
+  EntityKind,
   HistoryBranch,
   Project,
   ProjectMeta,
   SearchCacheRecord,
   SnapshotKind,
-  SnapshotMeta
+  SnapshotMeta,
+  WorkNode,
+  WorldEntry
 } from '../schema'
-import { ProjectSchema } from '../schema'
+import { ENTITY_KIND_TO_COLLECTION, ProjectSchema } from '../schema'
 import { createProject } from '../model/factories'
 import { migrateProject } from '../model/migrations'
 import { applyCommit, countEntities } from '../services/mutation'
@@ -20,15 +27,48 @@ import { collectAssetReferences } from '../services/assets'
 import { newId, nowIso } from '../utils/id'
 import { sha256Hex } from '../utils/hash'
 import { branchColor, DEFAULT_BRANCH_NAME, ensureDefaultBranch } from '../services/branches'
-import { AssetInUseError, RevisionConflictError, StoreNotFoundError } from './errors'
+import {
+  AssetInUseError,
+  ContentRevisionConflictError,
+  ContentValidationError,
+  RevisionConflictError,
+  StoreNotFoundError
+} from './errors'
 import type {
   CommitBatch,
   CommitListOptions,
   CommitResult,
+  Entity,
+  EntityPut,
   ProjectStore,
   PutAssetInput,
   StoreKind
 } from './types'
+import type {
+  ChartsQuery,
+  ContentArticleKind,
+  ContentCommitBatch,
+  ContentCommitResult,
+  ContentDraft,
+  ContentListResult,
+  ContentNodeSummary,
+  ContentQuery,
+  ContentSearchQuery,
+  ContentSearchResult,
+  ContentStore,
+  ProjectShell,
+  SearchResultItem
+} from './contentTypes'
+import { migrateProjectContent } from '../services/contentMigration'
+import {
+  buildAllArticleSummaries,
+  buildBacklinks,
+  buildShell,
+  buildSummariesForKeys,
+  performCommitContent,
+  queryArticles,
+  searchArticlesInProject
+} from './contentStoreCore'
 
 interface StoredAsset {
   meta: AssetMeta
@@ -59,7 +99,7 @@ const encoder = new TextEncoder()
 const decoder = new TextDecoder()
 
 /** 内存适配器：用于单元测试与契约测试，语义必须与 IndexedDB / 远程适配器一致。 */
-export class MemoryStore implements ProjectStore {
+export class MemoryStore implements ProjectStore, ContentStore {
   readonly kind: StoreKind = 'memory'
   private projects = new Map<string, Project>()
   private assets = new Map<string, StoredAsset>()
@@ -67,6 +107,8 @@ export class MemoryStore implements ProjectStore {
   private commits = new Map<string, CommitRecord[]>()
   private branches = new Map<string, HistoryBranch[]>()
   private searchCaches = new Map<string, SearchCacheRecord>()
+  private contentDrafts = new Map<string, ContentDraft>()
+  private contentMigrated = new Set<string>()
 
   async listProjects(): Promise<ProjectMeta[]> {
     return Array.from(this.projects.values())
@@ -85,6 +127,7 @@ export class MemoryStore implements ProjectStore {
   async createProject(input: { name: string; description?: string }): Promise<ProjectMeta> {
     const project = createProject(input)
     this.projects.set(project.id, project)
+    this.contentMigrated.add(project.id)
     return toMeta(project)
   }
 
@@ -118,6 +161,10 @@ export class MemoryStore implements ProjectStore {
     this.commits.delete(id)
     this.branches.delete(id)
     this.searchCaches.delete(id)
+    this.contentMigrated.delete(id)
+    for (const key of this.contentDrafts.keys()) {
+      if (key.startsWith(`${id}|`)) this.contentDrafts.delete(key)
+    }
     for (const [assetId, asset] of this.assets) {
       if (asset.meta.projectId === id) this.assets.delete(assetId)
     }
@@ -129,8 +176,147 @@ export class MemoryStore implements ProjectStore {
   async loadProject(id: string): Promise<Project> {
     const project = this.projects.get(id)
     if (!project) throw new StoreNotFoundError('工程', id)
-    return structuredClone(project)
+    return structuredClone(migrateProjectContent(project))
   }
+
+  private ensureContentProject(projectId: string): Project {
+    const project = this.projects.get(projectId)
+    if (!project) throw new StoreNotFoundError('工程', projectId)
+    if (this.contentMigrated.has(projectId)) return project
+    const migrated = migrateProjectContent(project)
+    this.projects.set(projectId, migrated)
+    this.contentMigrated.add(projectId)
+    return migrated
+  }
+
+  // ------------------------------------------------------------ ContentStore
+
+  async loadShell(projectId: string): Promise<ProjectShell> {
+    return buildShell(this.ensureContentProject(projectId))
+  }
+
+  async listArticles(projectId: string, query: ContentQuery): Promise<ContentListResult> {
+    return queryArticles(this.ensureContentProject(projectId), query)
+  }
+
+  async readArticle(
+    projectId: string,
+    kind: ContentArticleKind,
+    id: string
+  ): Promise<DocumentDoc | WorldEntry | Currency | ChartEntry> {
+    const project = this.ensureContentProject(projectId)
+    const list = project.entities[ENTITY_KIND_TO_COLLECTION[kind]] as unknown as Array<{
+      id: string
+    }>
+    const found = list.find((item) => item.id === id)
+    if (!found) throw new StoreNotFoundError(kind, id)
+    return structuredClone(found) as unknown as DocumentDoc | WorldEntry | Currency | ChartEntry
+  }
+
+  async locateArticle(
+    projectId: string,
+    kind: ContentArticleKind,
+    id: string
+  ): Promise<{ workId: string; nodeId: string } | null> {
+    const project = this.ensureContentProject(projectId)
+    const node = project.entities.workNodes.find(
+      (item) => !item.deletedAt && item.targetKind === kind && item.targetId === id
+    )
+    return node ? { workId: node.workId, nodeId: node.id } : null
+  }
+
+  async commitContent(projectId: string, batch: ContentCommitBatch): Promise<ContentCommitResult> {
+    const project = this.ensureContentProject(projectId)
+    const result = performCommitContent(project, batch, nowIso())
+    const recordBatch: CommitBatch = {
+      baseRevision: project.revision,
+      puts: [],
+      deletes: [],
+      ...(batch.branchId ?? batch.commit?.branchId
+        ? { branchId: batch.branchId ?? batch.commit?.branchId }
+        : {}),
+      commit: {
+        source: batch.commit?.source ?? 'local',
+        ...(batch.commit?.label ? { label: batch.commit.label } : {}),
+        ...(batch.commit?.branchId ? { branchId: batch.commit.branchId } : {}),
+        changes: result.changes
+      }
+    }
+    this.projects.set(projectId, result.project)
+    this.appendCommit(
+      buildCommitRecord({
+        projectId,
+        revision: result.project.revision,
+        createdAt: result.committedAt,
+        batch: recordBatch
+      })
+    )
+    this.touchBranch(projectId, batch.branchId ?? batch.commit?.branchId, result.project.revision)
+    return {
+      revision: result.revision,
+      committedAt: result.committedAt,
+      entityRevisions: result.entityRevisions,
+      summaries: result.summaries
+    }
+  }
+
+  async searchArticles(projectId: string, query: ContentSearchQuery): Promise<ContentSearchResult> {
+    return searchArticlesInProject(this.ensureContentProject(projectId), query)
+  }
+
+  async backlinks(
+    projectId: string,
+    target: { kind: EntityKind; id?: string; title?: string }
+  ): Promise<ContentNodeSummary[]> {
+    return buildBacklinks(this.ensureContentProject(projectId), target)
+  }
+
+  async listChartTemplates(projectId: string): Promise<ChartTemplate[]> {
+    const project = this.ensureContentProject(projectId)
+    return project.entities.chartTemplates
+      .filter((item) => !item.deletedAt)
+      .sort((a, b) => b.updatedAt.localeCompare(a.updatedAt) || a.title.localeCompare(b.title, 'zh-CN'))
+      .map((item) => structuredClone(item))
+  }
+
+  async listCharts(projectId: string, query: ChartsQuery = {}): Promise<ChartEntry[]> {
+    const project = this.ensureContentProject(projectId)
+    return project.entities.charts
+      .filter((chart) => {
+        if (!query.includeDeleted && chart.deletedAt) return false
+        if (query.templateId && chart.templateId !== query.templateId) return false
+        if (query.standaloneOnly && chart.target) return false
+        if (query.targetKind && chart.target?.kind !== query.targetKind) return false
+        if (query.targetId && chart.target?.id !== query.targetId) return false
+        return true
+      })
+      .map((item) => structuredClone(item))
+  }
+
+  async saveArticleDraft(projectId: string, draft: ContentDraft): Promise<void> {
+    this.contentDrafts.set(`${projectId}|${draft.kind}|${draft.id}`, structuredClone(draft))
+  }
+
+  async readArticleDraft(
+    projectId: string,
+    kind: string,
+    id: string
+  ): Promise<ContentDraft | undefined> {
+    const draft = this.contentDrafts.get(`${projectId}|${kind}|${id}`)
+    return draft ? structuredClone(draft) : undefined
+  }
+
+  async deleteArticleDraft(projectId: string, kind: string, id: string): Promise<void> {
+    this.contentDrafts.delete(`${projectId}|${kind}|${id}`)
+  }
+
+  async deleteProjectDrafts(projectId: string): Promise<void> {
+    for (const key of this.contentDrafts.keys()) {
+      if (key.startsWith(`${projectId}|`)) this.contentDrafts.delete(key)
+    }
+  }
+
+
 
   async commit(projectId: string, batch: CommitBatch): Promise<CommitResult> {
     const project = this.projects.get(projectId)
@@ -499,6 +685,8 @@ export class MemoryStore implements ProjectStore {
     this.commits.clear()
     this.branches.clear()
     this.searchCaches.clear()
+    this.contentDrafts.clear()
+    this.contentMigrated.clear()
   }
 
   /** 仅供测试/导入使用：直接写入一个完整工程。 */
@@ -507,5 +695,6 @@ export class MemoryStore implements ProjectStore {
     this.commits.delete(project.id)
     this.branches.delete(project.id)
     this.searchCaches.delete(project.id)
+    this.contentMigrated.delete(project.id)
   }
 }

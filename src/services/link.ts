@@ -1,9 +1,9 @@
-import type { EntityKind, EntityRef, Project } from '../schema'
+import type { EntityKind, EntityRef, Project, ReferencableKind } from '../schema'
 import { normalizeTitle } from '../utils/text'
 import { isDeleted } from './mutation'
 
 export interface LinkTarget {
-  kind: EntityKind
+  kind: ReferencableKind
   id: string
   title: string
 }
@@ -52,6 +52,22 @@ export function extractLinks(text: string): ExtractedLink[] {
     links.push({ type: 'mention', raw: match[0], label, index: match.index ?? 0 })
   }
   return links
+}
+
+export interface LinkMention {
+  type: 'wiki' | 'mention'
+  label: string
+  normalized: string
+}
+
+/** 供存储事务维护链接索引的轻量提及提取（[[标题]] 与 @名称）。 */
+export function extractLinkMentions(text: string): LinkMention[] {
+  if (!text) return []
+  return extractLinks(text).map((link) => ({
+    type: link.type,
+    label: link.label,
+    normalized: normalizeTitle(link.label)
+  }))
 }
 
 export function buildTitleIndex(project: Project): Map<string, LinkTarget> {

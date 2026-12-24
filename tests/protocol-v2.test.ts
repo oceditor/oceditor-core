@@ -443,3 +443,57 @@ describe('一致性向量', () => {
     }
   })
 })
+
+describe('内容按需 op 与字段', () => {
+  it('冻结 1..63 后追加 64..72 且只读/幂等标注正确', () => {
+    const expected: Record<string, number> = {
+      'content.shell': 64,
+      'content.list': 65,
+      'content.get': 66,
+      'content.commit': 67,
+      'content.search': 68,
+      'content.locate': 69,
+      'content.backlinks': 70,
+      'content.chartTemplates': 71,
+      'content.charts': 72
+    }
+    for (const [name, id] of Object.entries(expected)) {
+      expect(OP_IDS[name as keyof typeof OP_IDS]).toBe(id)
+    }
+    for (const name of Object.keys(expected)) {
+      expect(OP_META[expected[name]!], name).toBeTruthy()
+    }
+    for (const id of [64, 65, 66, 68, 69, 70, 71, 72]) {
+      expect(READ_ONLY_OPS).toContain(id)
+    }
+    expect(READ_ONLY_OPS).not.toContain(67)
+    expect(OP_PROJECT_GUARDS[67]).toBeTruthy()
+  })
+
+  it('新增字段按整数 id 编解码并可往返', () => {
+    const payload = {
+      id: 'prj_abcdefghij',
+      query: {
+        workId: 'wrk_default_novel',
+        mode: 'tree',
+        filter: { targetKinds: ['document', 'chart'] },
+        scope: 'work',
+        updatedSince: '2026-01-01T00:00:00.000Z'
+      },
+      patches: [{ kind: 'document', id: 'doc_abcdefghij', baseRevision: 1, set: { title: '新标题' } }],
+      unset: ['deletedAt'],
+      summaries: [{ nodeId: 'nod_abcdefghij', childCount: 2 }],
+      nextCursor: 'abc'
+    }
+    const encoded = encodeCbor(payload)
+    const decoded = decodeCbor(encoded) as Record<string, unknown>
+    expect(decoded).toEqual(payload)
+    // 含动态 key 的映射（entityRevisions）走扩展 map 透传，数据不丢
+    const withDynamic = { entityRevisions: { 'document:doc_abcdefghij': 2 } }
+    const decodedDynamic = decodeCbor(encodeCbor(withDynamic)) as { entityRevisions: { x?: { legacy?: Record<string, number> }; 'document:doc_abcdefghij'?: number } }
+    const revisions =
+      decodedDynamic.entityRevisions['document:doc_abcdefghij'] ??
+      decodedDynamic.entityRevisions.x?.legacy?.['document:doc_abcdefghij']
+    expect(revisions).toBe(2)
+  })
+})

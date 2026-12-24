@@ -1,6 +1,11 @@
 import type { Project } from '../schema'
 import { ProjectSchema } from '../schema'
 import { isDeleted } from './mutation'
+import { findAnchorIssues } from './currency'
+import { validateChartValues } from './charts'
+import { canMoveNode } from './workTree'
+import { WORK_KIND_DEFS } from '../model/defaults'
+import { migrateProjectContent } from './contentMigration'
 
 export interface ValidationIssue {
   path: string
@@ -15,7 +20,11 @@ export interface ValidationResult {
 }
 
 export function validateProject(raw: unknown): ValidationResult {
-  const parsed = ProjectSchema.safeParse(raw)
+  const candidate =
+    raw && typeof raw === 'object' && (raw as { entities?: unknown }).entities && typeof (raw as { entities?: unknown }).entities === 'object'
+      ? migrateProjectContent(raw as Project)
+      : raw
+  const parsed = ProjectSchema.safeParse(candidate)
   if (!parsed.success) {
     return {
       ok: false,
@@ -41,12 +50,16 @@ function semanticIssues(project: Project): ValidationIssue[] {
   const relationTypeIds = new Set(project.settings.relationTypes.map((t) => t.id))
   const eraIds = new Set(project.settings.eras.map((e) => e.id))
 
+  const currencyIds = new Set((project.entities.currencies ?? []).filter((c) => !isDeleted(c)).map((c) => c.id))
+  const chartIds = new Set((project.entities.charts ?? []).filter((c) => !isDeleted(c)).map((c) => c.id))
   const known = (kind: string, id: string): boolean => {
     if (kind === 'character') return characterIds.has(id)
     if (kind === 'worldEntry') return entryIds.has(id)
     if (kind === 'document') return docIds.has(id)
     if (kind === 'event') return eventIds.has(id)
     if (kind === 'map') return mapIds.has(id)
+    if (kind === 'currency') return currencyIds.has(id)
+    if (kind === 'chart') return chartIds.has(id)
     return false
   }
 
@@ -169,6 +182,119 @@ function semanticIssues(project: Project): ValidationIssue[] {
           message: '标记关联的实体不存在',
           severity: 'warning'
         })
+      }
+    }
+  }
+
+  // 作品与文章树
+  const works = project.entities.works ?? []
+  const nodes = project.entities.workNodes ?? []
+  const workMap = new Map(works.map((work) => [work.id, work]))
+  const seenTargets = new Map<string, string>()
+  for (const node of nodes) {
+    if (isDeleted(node)) continue
+    const work = workMap.get(node.workId)
+    if (!work || work.deletedAt) {
+      issues.push({
+        path: `workNodes.${node.id}.workId`,
+        message: '所属作品不存在',
+        severity: 'error'
+      })
+    } else if (node.nodeType === 'article' && node.targetKind) {
+      if (!WORK_KIND_DEFS[work.kind].allowedTargetKinds.includes(node.targetKind)) {
+        issues.push({
+          path: `workNodes.${node.id}.targetKind`,
+          message: `作品「${work.title}」不允许 ${node.targetKind} 类型条目`,
+          severity: 'error'
+        })
+      }
+    }
+    if (node.nodeType === 'article' && node.targetKind && node.targetId) {
+      if (!known(node.targetKind, node.targetId)) {
+        issues.push({
+          path: `workNodes.${node.id}.targetId`,
+          message: `节点指向的文章不存在：${node.targetKind}/${node.targetId}`,
+          severity: 'warning'
+        })
+      }
+      const key = `${node.targetKind}:${node.targetId}`
+      if (seenTargets.has(key)) {
+        issues.push({
+          path: `workNodes.${node.id}.targetId`,
+          message: `同一文章被多个节点指向：${node.targetKind}/${node.targetId}`,
+          severity: 'warning'
+        })
+      } else {
+        seenTargets.set(key, node.id)
+      }
+    }
+    if (node.parentId) {
+      const move = canMoveNode(nodes, node.id, node.parentId)
+      if (!move.ok) {
+        issues.push({
+          path: `workNodes.${node.id}.parentId`,
+          message: `节点父子关系非法：${move.reason ?? ''}`,
+          severity: 'error'
+        })
+      }
+    }
+  }
+
+  // 货币锚定与自定义汇率
+  for (const issue of findAnchorIssues(project.entities.currencies ?? [], {
+    entries: project.entities.worldEntries
+  })) {
+    issues.push({
+      path: `currencies.${issue.currencyId}`,
+      message: issue.message,
+      severity: issue.severity
+    })
+  }
+
+  // 五维图模板与图表绑定
+  const templates = project.entities.chartTemplates ?? []
+  const templateMap = new Map(templates.map((template) => [template.id, template]))
+  const bindingKeys = new Set<string>()
+  for (const chart of project.entities.charts ?? []) {
+    if (isDeleted(chart)) continue
+    const template = chart.templateId ? templateMap.get(chart.templateId) : undefined
+    if (chart.templateId && (!template || template.deletedAt)) {
+      issues.push({
+        path: `charts.${chart.id}.templateId`,
+        message: '引用的五维图模板不存在，已回退内联维度',
+        severity: 'warning'
+      })
+    }
+    const dimensions = template && !template.deletedAt ? template.dimensions : chart.dimensions
+    const validation = validateChartValues(dimensions, chart.values)
+    for (const error of validation.errors) {
+      issues.push({ path: `charts.${chart.id}.values`, message: error, severity: 'error' })
+    }
+    for (const item of validation.overMax) {
+      issues.push({
+        path: `charts.${chart.id}.values.${item.id}`,
+        message: `「${item.label}」分值 ${item.value} 超出满分 ${item.max}，绘图按满分封顶`,
+        severity: 'warning'
+      })
+    }
+    if (chart.target) {
+      if (!known(chart.target.kind, chart.target.id)) {
+        issues.push({
+          path: `charts.${chart.id}.target`,
+          message: `绑定目标不存在：${chart.target.kind}/${chart.target.id}`,
+          severity: 'warning'
+        })
+      }
+      if (chart.templateId) {
+        const key = `${chart.target.kind}:${chart.target.id}:${chart.templateId}`
+        if (bindingKeys.has(key)) {
+          issues.push({
+            path: `charts.${chart.id}`,
+            message: '同一实体重复绑定相同模板',
+            severity: 'error'
+          })
+        }
+        bindingKeys.add(key)
       }
     }
   }

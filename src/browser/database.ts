@@ -1,6 +1,6 @@
-/** 工作区数据库的统一打开入口：工程、推送历史与本地草稿共用同一个 IndexedDB。 */
+/** 工作区数据库的统一打开入口：工程、推送历史、按需内容索引与本地草稿共用同一个 IndexedDB。 */
 export const WORKSPACE_DB_NAME = 'oceditor'
-export const WORKSPACE_DB_VERSION = 3
+export const WORKSPACE_DB_VERSION = 4
 
 export const WORKSPACE_STORES = {
   projects: 'projects',
@@ -10,13 +10,30 @@ export const WORKSPACE_STORES = {
   commits: 'commits',
   drafts: 'drafts',
   branches: 'branches',
-  searchCache: 'searchCache'
+  searchCache: 'searchCache',
+  contentIndex: 'contentIndex',
+  contentDrafts: 'contentDrafts',
+  searchShards: 'searchShards',
+  linkIndex: 'linkIndex'
 } as const
 
 let cached: Promise<IDBDatabase> | null = null
 
 function upgrade(db: IDBDatabase): void {
-  const { projects, entities, assets, snapshots, commits, drafts, branches, searchCache } = WORKSPACE_STORES
+  const {
+    projects,
+    entities,
+    assets,
+    snapshots,
+    commits,
+    drafts,
+    branches,
+    searchCache,
+    contentIndex,
+    contentDrafts,
+    searchShards,
+    linkIndex
+  } = WORKSPACE_STORES
   if (!db.objectStoreNames.contains(projects)) {
     db.createObjectStore(projects, { keyPath: 'id' })
   }
@@ -47,6 +64,34 @@ function upgrade(db: IDBDatabase): void {
   if (!db.objectStoreNames.contains(searchCache)) {
     db.createObjectStore(searchCache, { keyPath: 'projectId' })
   }
+  if (!db.objectStoreNames.contains(contentIndex)) {
+    const store = db.createObjectStore(contentIndex, { keyPath: ['projectId', 'kind', 'id'] })
+    store.createIndex('byProject', 'projectId')
+    store.createIndex('byProjectKind', ['projectId', 'kind'])
+    store.createIndex('byWorkParentOrder', ['projectId', 'workId', 'parentKey', 'order', 'id'])
+    store.createIndex('byWorkUpdated', ['projectId', 'workId', 'targetUpdatedAt'])
+    store.createIndex('byWorkTitle', ['projectId', 'workId', 'targetTitle'])
+    store.createIndex('byWorkWordCount', ['projectId', 'workId', 'targetWordCount'])
+    store.createIndex('byTarget', ['projectId', 'targetKind', 'targetId'])
+    store.createIndex('byTemplate', ['projectId', 'templateId'])
+    store.createIndex('byChartTarget', ['projectId', 'chartTargetKey', 'templateId'])
+    store.createIndex('byKindUpdated', ['projectId', 'kind', 'updatedAt'])
+  }
+  if (!db.objectStoreNames.contains(contentDrafts)) {
+    const store = db.createObjectStore(contentDrafts, { keyPath: ['projectId', 'kind', 'id'] })
+    store.createIndex('byProject', 'projectId')
+  }
+  if (!db.objectStoreNames.contains(searchShards)) {
+    const store = db.createObjectStore(searchShards, { keyPath: ['projectId', 'shard'] })
+    store.createIndex('byProject', 'projectId')
+  }
+  if (!db.objectStoreNames.contains(linkIndex)) {
+    const store = db.createObjectStore(linkIndex, {
+      keyPath: ['projectId', 'targetKey', 'sourceKind', 'sourceId']
+    })
+    store.createIndex('bySource', ['projectId', 'sourceKind', 'sourceId'])
+    store.createIndex('byProjectTarget', ['projectId', 'targetKey'])
+  }
 }
 
 /**
@@ -76,4 +121,9 @@ export function openWorkspaceDatabase(): Promise<IDBDatabase> {
     }
   })
   return cached
+}
+
+/** 仅供测试使用：重置缓存的连接。 */
+export function resetWorkspaceDatabaseCache(): void {
+  cached = null
 }

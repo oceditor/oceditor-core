@@ -1,5 +1,7 @@
 import MiniSearch, { type Options } from 'minisearch'
-import type { EntityKind, Project } from '../schema'
+import type { ChartEntry, ChartTemplate, Currency, DocumentDoc, EntityKind, Project, WorldEntry } from '../schema'
+import { PROJECT_EMPTY_ENTITIES } from '../model/empty'
+import { DEFAULT_SETTINGS } from '../model/defaults'
 import { isDeleted } from './mutation'
 
 export interface SearchDoc {
@@ -50,6 +52,16 @@ function entityName(project: Project, kind: EntityKind, id: string): string {
       return project.entities.documents.find((item) => item.id === id)?.title ?? id
     case 'relation':
       return id
+    case 'work':
+      return project.entities.works?.find((item) => item.id === id)?.title ?? id
+    case 'workNode':
+      return project.entities.workNodes?.find((item) => item.id === id)?.title ?? id
+    case 'currency':
+      return project.entities.currencies?.find((item) => item.id === id)?.title ?? id
+    case 'chartTemplate':
+      return project.entities.chartTemplates?.find((item) => item.id === id)?.title ?? id
+    case 'chart':
+      return project.entities.charts?.find((item) => item.id === id)?.title ?? id
   }
 }
 
@@ -132,6 +144,54 @@ export function buildSearchDocs(project: Project): SearchDoc[] {
       tags: ''
     })
   }
+  for (const currency of project.entities.currencies ?? []) {
+    if (currency.status === 'archived' || isDeleted(currency)) continue
+    const anchorText = currency.anchors
+      .map((anchor) =>
+        anchor.type === 'currency'
+          ? `锚定货币 ${anchor.targetCurrencyId} ${anchor.rate}`
+          : `锚定物 ${anchor.name} ${anchor.unit ?? ''} ${anchor.quantityPerUnit}`
+      )
+      .join('\n')
+    docs.push({
+      id: `currency:${currency.id}`,
+      kind: 'currency',
+      refId: currency.id,
+      title: currency.title,
+      subtitle: [currency.code, currency.symbol].filter(Boolean).join(' · '),
+      text: [currency.description, currency.bodyText, anchorText].filter(Boolean).join('\n'),
+      tags: currency.tags.join(' ')
+    })
+  }
+  const templates = project.entities.chartTemplates ?? []
+  for (const template of templates) {
+    if (template.status === 'archived' || isDeleted(template)) continue
+    docs.push({
+      id: `chartTemplate:${template.id}`,
+      kind: 'chartTemplate',
+      refId: template.id,
+      title: template.title,
+      subtitle: `${template.dimensions.length} 维`,
+      text: [template.description, template.dimensions.map((item) => item.label).join(' ')].join('\n'),
+      tags: template.tags.join(' ')
+    })
+  }
+  for (const chart of project.entities.charts ?? []) {
+    if (chart.status === 'archived' || isDeleted(chart)) continue
+    const template = chart.templateId ? templates.find((item) => item.id === chart.templateId) : undefined
+    const dimensionLabels = (template && !template.deletedAt ? template.dimensions : chart.dimensions)
+      .map((item) => item.label)
+      .join(' ')
+    docs.push({
+      id: `chart:${chart.id}`,
+      kind: 'chart',
+      refId: chart.id,
+      title: chart.title,
+      subtitle: template?.title ?? '自定义维度',
+      text: [chart.note, dimensionLabels, template?.title ?? ''].join('\n'),
+      tags: chart.tags.join(' ')
+    })
+  }
   return docs
 }
 
@@ -188,4 +248,108 @@ export function searchEntities(
       .filter(Boolean),
     score: result.score
   }))
+}
+
+/** 本地分片索引：按实体 id 稳定映射到 16 个分片之一。 */
+export const SEARCH_SHARD_COUNT = 16
+
+export function shardOf(id: string, count: number = SEARCH_SHARD_COUNT): number {
+  let hash = 0
+  for (let i = 0; i < id.length; i += 1) {
+    hash = (hash * 31 + id.charCodeAt(i)) >>> 0
+  }
+  return hash % count
+}
+
+export function createSearchShard(docs: SearchDoc[]): string {
+  return serializeSearchIndex(createSearchIndex(docs))
+}
+
+export function searchShardDocs(
+  payload: string,
+  query: string,
+  options: { kinds?: EntityKind[]; limit?: number } = {}
+): SearchHit[] {
+  if (!payload) return []
+  return searchEntities(deserializeSearchIndex(payload), query, options)
+}
+
+/** 合并多个分片（或分片查询结果）的检索结果，按分数排序并去重。 */
+export function mergeSearchShardResults(lists: SearchHit[][], limit = 30): SearchHit[] {
+  const best = new Map<string, SearchHit>()
+  for (const hits of lists) {
+    for (const hit of hits) {
+      const key = `${hit.kind}:${hit.refId}`
+      const existing = best.get(key)
+      if (!existing || hit.score > existing.score) best.set(key, hit)
+    }
+  }
+  return Array.from(best.values())
+    .sort((a, b) => b.score - a.score)
+    .slice(0, limit)
+}
+
+export function mergeSearchShards(
+  payloads: string[],
+  query: string,
+  options: { kinds?: EntityKind[]; limit?: number } = {}
+): SearchHit[] {
+  const limit = options.limit ?? 30
+  const lists = payloads
+    .filter(Boolean)
+    .map((payload) => searchShardDocs(payload, query, { ...options, limit }))
+  return mergeSearchShardResults(lists, limit)
+}
+
+/** 为单个实体构建搜索文档（提交后局部更新分片索引使用）。 */
+export function buildSearchDocForEntity(
+  kind: EntityKind,
+  entity: unknown,
+  templates: ChartTemplate[] = []
+): SearchDoc | null {
+  if (!entity || typeof entity !== 'object') return null
+  const now = new Date(0).toISOString()
+  const project: Project = {
+    formatVersion: 1,
+    id: 'prj_search00000000000000000000',
+    name: 'search',
+    description: '',
+    settings: structuredClone(DEFAULT_SETTINGS),
+    entities: PROJECT_EMPTY_ENTITIES(),
+    assetIndex: [],
+    createdAt: now,
+    updatedAt: now,
+    revision: 1
+  }
+  switch (kind) {
+    case 'document':
+      project.entities.documents = [entity as DocumentDoc]
+      break
+    case 'worldEntry':
+      project.entities.worldEntries = [entity as WorldEntry]
+      break
+    case 'character':
+      project.entities.characters = [entity as Project['entities']['characters'][number]]
+      break
+    case 'event':
+      project.entities.events = [entity as Project['entities']['events'][number]]
+      break
+    case 'map':
+      project.entities.maps = [entity as Project['entities']['maps'][number]]
+      break
+    case 'currency':
+      project.entities.currencies = [entity as Currency]
+      break
+    case 'chart':
+      project.entities.charts = [entity as ChartEntry]
+      project.entities.chartTemplates = templates
+      break
+    case 'chartTemplate':
+      project.entities.chartTemplates = [entity as ChartTemplate]
+      break
+    default:
+      return null
+  }
+  const docs = buildSearchDocs(project)
+  return docs.find((doc) => doc.kind === kind) ?? null
 }

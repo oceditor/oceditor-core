@@ -93,4 +93,94 @@ describe('导出服务', () => {
     expect(parsed.project.entities.characters).toHaveLength(1)
     expect(parsed.assets).toHaveLength(1)
   })
+
+  it('导出包含作品目录、货币与五维图', () => {
+    const base = sample()
+    const doc = base.entities.documents[0]!
+    base.entities.workNodes.push({
+      id: 'nod_export0000000000000000000a',
+      workId: 'wrk_default_novel',
+      nodeType: 'article',
+      targetKind: 'document',
+      targetId: doc.id,
+      order: 1024,
+      createdAt: doc.createdAt,
+      updatedAt: doc.updatedAt,
+      revision: 1
+    })
+    base.entities.currencies.push({
+      id: 'cur_export0000000000000000000a',
+      title: '金币',
+      code: 'GOLD',
+      symbol: 'G',
+      description: '',
+      anchors: [{ id: 'a1', type: 'currency', targetCurrencyId: 'cur_export0000000000000000000b', rate: 20 }],
+      customRates: [],
+      body: { type: 'doc', content: [] },
+      bodyText: '',
+      tags: [],
+      status: 'concept',
+      createdAt: doc.createdAt,
+      updatedAt: doc.updatedAt,
+      revision: 1
+    })
+    base.entities.currencies.push({
+      id: 'cur_export0000000000000000000b',
+      title: '银币',
+      description: '',
+      anchors: [],
+      customRates: [],
+      body: { type: 'doc', content: [] },
+      bodyText: '',
+      tags: [],
+      status: 'concept',
+      createdAt: doc.createdAt,
+      updatedAt: doc.updatedAt,
+      revision: 1
+    })
+    base.entities.chartTemplates.push({
+      id: 'ctp_export0000000000000000000a',
+      title: '战斗五维',
+      description: '',
+      dimensions: [
+        { id: 'dim_1', label: '力量', max: 10, order: 0 },
+        { id: 'dim_2', label: '敏捷', max: 20, order: 1 },
+        { id: 'dim_3', label: '智力', max: 30, order: 2 }
+      ],
+      tags: [],
+      status: 'concept',
+      createdAt: doc.createdAt,
+      updatedAt: doc.updatedAt,
+      revision: 1
+    })
+    base.entities.charts.push({
+      id: 'cht_export0000000000000000000a',
+      title: '艾琳属性图',
+      templateId: 'ctp_export0000000000000000000a',
+      dimensions: [],
+      values: { dim_1: 8, dim_2: 15, dim_3: 20 },
+      target: { kind: 'character', id: base.entities.characters[0]!.id },
+      note: '',
+      tags: [],
+      status: 'concept',
+      createdAt: doc.createdAt,
+      updatedAt: doc.updatedAt,
+      revision: 1
+    })
+    const files = toMarkdown(base)
+    expect(Object.keys(files).some((name) => name.startsWith('works/正文作品/'))).toBe(true)
+    expect(files['works/正文作品/第一章.md']).toContain('风从 [[风语森林]] 吹来')
+    expect(files['currencies/README.md']).toContain('1 金币 = 20 银币')
+    expect(files['charts/README.md']).toContain('艾琳属性图')
+    const html = toHtml(base)
+    expect(html).toContain('<svg')
+    expect(html).toContain('金币')
+    expect(html).toContain('正文作品')
+    const parsed = fromOce(toOce(base))
+    expect(parsed.project.entities.currencies).toHaveLength(2)
+    expect(parsed.project.entities.charts[0]!.values.dim_2).toBe(15)
+    // 导入时旧条目（风语森林）也补建节点，文档节点保持唯一
+    expect(parsed.project.entities.workNodes.some((node) => node.targetId === doc.id && node.workId === 'wrk_default_novel')).toBe(true)
+    expect(parsed.project.entities.workNodes).toHaveLength(2)
+  })
 })

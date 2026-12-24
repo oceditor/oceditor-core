@@ -49,13 +49,17 @@ export function applyCommit(project: Project, batch: CommitBatch, committedAt: s
 }
 
 export function countEntities(project: Project): number {
+  const entities = project.entities
   return (
-    project.entities.characters.length +
-    project.entities.worldEntries.length +
-    project.entities.relations.length +
-    project.entities.events.length +
-    project.entities.maps.length +
-    project.entities.documents.length
+    entities.characters.length +
+    entities.worldEntries.length +
+    entities.relations.length +
+    entities.events.length +
+    entities.maps.length +
+    entities.documents.length +
+    (entities.currencies?.length ?? 0) +
+    (entities.chartTemplates?.length ?? 0) +
+    (entities.charts?.length ?? 0)
   )
 }
 
@@ -88,7 +92,10 @@ export function countLiveEntities(project: Project): number {
     liveList(entities.relations).length +
     liveList(entities.events).length +
     liveList(entities.maps).length +
-    liveList(entities.documents).length
+    liveList(entities.documents).length +
+    liveList(entities.currencies ?? []).length +
+    liveList(entities.chartTemplates ?? []).length +
+    liveList(entities.charts ?? []).length
   )
 }
 

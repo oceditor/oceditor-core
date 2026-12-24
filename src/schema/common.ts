@@ -2,18 +2,43 @@ import { z } from 'zod'
 
 /** 实体 ID：`前缀_ULID`，跨端可排序、可读、可校验。 */
 export const ID_PATTERN =
-  /^(prj|chr|wld|rel|evt|map|doc|ast|snap|cmt|brc|era|fld|cat|rtp|mkr)_[A-Za-z0-9_]{3,40}$/
+  /^(prj|chr|wld|rel|evt|map|doc|ast|snap|cmt|brc|era|fld|cat|rtp|mkr|wrk|nod|vw|cur|ctp|cht)_[A-Za-z0-9_]{3,40}$/
 
 export const idSchema = z.string().regex(ID_PATTERN, '非法实体 ID')
 
 /** 时间统一为 ISO-8601 字符串，禁止使用 Date 参与序列化。 */
 export const isoDateSchema = z.string().min(1)
 
-export const EntityKindSchema = z.enum(['character', 'worldEntry', 'relation', 'event', 'map', 'document'])
+export const EntityKindSchema = z.enum([
+  'character',
+  'worldEntry',
+  'relation',
+  'event',
+  'map',
+  'document',
+  'work',
+  'workNode',
+  'currency',
+  'chartTemplate',
+  'chart'
+])
 export type EntityKind = z.infer<typeof EntityKindSchema>
 
+/** 可被引用实体（工作树节点、图表绑定、旧实体引用数组）；排除 work/workNode/chartTemplate。 */
+export const ReferencableKindSchema = z.enum([
+  'character',
+  'worldEntry',
+  'relation',
+  'event',
+  'map',
+  'document',
+  'currency',
+  'chart'
+])
+export type ReferencableKind = z.infer<typeof ReferencableKindSchema>
+
 export const EntityRefSchema = z.object({
-  kind: EntityKindSchema,
+  kind: ReferencableKindSchema,
   id: idSchema
 })
 export type EntityRef = z.infer<typeof EntityRefSchema>

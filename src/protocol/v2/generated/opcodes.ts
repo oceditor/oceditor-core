@@ -99,7 +99,7 @@ export const CLOSE_CODES = {
   SERVER_SHUTDOWN: 4409
 } as const
 
-export type OpName = "projects.list" | "projects.create" | "projects.get" | "projects.rename" | "projects.delete" | "projects.restore" | "settings.update" | "commit.create" | "history.list" | "history.get" | "branches.list" | "branches.create" | "branches.update" | "branches.delete" | "branches.switch" | "searchCache.read" | "searchCache.write" | "backups.list" | "backups.create" | "backups.delete" | "backups.restore" | "snapshots.list" | "snapshots.create" | "snapshots.get" | "snapshots.restore" | "assets.upload" | "assets.download" | "assets.delete" | "export.download" | "import.upload" | "maintenance.report" | "maintenance.repair" | "auth.login" | "auth.logout" | "auth.whoami" | "auth.bootstrap" | "admin.status" | "admin.users.list" | "admin.users.create" | "admin.users.update" | "admin.users.delete" | "admin.users.setPassword" | "admin.roles.list" | "admin.roles.create" | "admin.roles.update" | "admin.roles.delete" | "admin.permissions.list" | "admin.permissions.create" | "admin.permissions.update" | "admin.permissions.delete" | "admin.sessions.list" | "admin.sessions.revoke" | "admin.devices.list" | "admin.devices.revoke" | "admin.invites.list" | "admin.invites.create" | "admin.invites.revoke" | "projects.members.list" | "projects.members.set" | "projects.members.remove" | "projects.members.candidates" | "admin.audit.list" | "projects.audit.list"
+export type OpName = "projects.list" | "projects.create" | "projects.get" | "projects.rename" | "projects.delete" | "projects.restore" | "settings.update" | "commit.create" | "history.list" | "history.get" | "branches.list" | "branches.create" | "branches.update" | "branches.delete" | "branches.switch" | "searchCache.read" | "searchCache.write" | "backups.list" | "backups.create" | "backups.delete" | "backups.restore" | "snapshots.list" | "snapshots.create" | "snapshots.get" | "snapshots.restore" | "assets.upload" | "assets.download" | "assets.delete" | "export.download" | "import.upload" | "maintenance.report" | "maintenance.repair" | "auth.login" | "auth.logout" | "auth.whoami" | "auth.bootstrap" | "admin.status" | "admin.users.list" | "admin.users.create" | "admin.users.update" | "admin.users.delete" | "admin.users.setPassword" | "admin.roles.list" | "admin.roles.create" | "admin.roles.update" | "admin.roles.delete" | "admin.permissions.list" | "admin.permissions.create" | "admin.permissions.update" | "admin.permissions.delete" | "admin.sessions.list" | "admin.sessions.revoke" | "admin.devices.list" | "admin.devices.revoke" | "admin.invites.list" | "admin.invites.create" | "admin.invites.revoke" | "projects.members.list" | "projects.members.set" | "projects.members.remove" | "projects.members.candidates" | "admin.audit.list" | "projects.audit.list" | "content.shell" | "content.list" | "content.get" | "content.commit" | "content.search" | "content.locate" | "content.backlinks" | "content.chartTemplates" | "content.charts"
 export const OP_IDS: Record<OpName, number> = {
   "projects.list": 1,
   "projects.create": 2,
@@ -163,7 +163,16 @@ export const OP_IDS: Record<OpName, number> = {
   "projects.members.remove": 60,
   "projects.members.candidates": 61,
   "admin.audit.list": 62,
-  "projects.audit.list": 63
+  "projects.audit.list": 63,
+  "content.shell": 64,
+  "content.list": 65,
+  "content.get": 66,
+  "content.commit": 67,
+  "content.search": 68,
+  "content.locate": 69,
+  "content.backlinks": 70,
+  "content.chartTemplates": 71,
+  "content.charts": 72
 }
 export const OP_NAMES: Record<number, OpName> = {
   1: "projects.list",
@@ -228,7 +237,16 @@ export const OP_NAMES: Record<number, OpName> = {
   60: "projects.members.remove",
   61: "projects.members.candidates",
   62: "admin.audit.list",
-  63: "projects.audit.list"
+  63: "projects.audit.list",
+  64: "content.shell",
+  65: "content.list",
+  66: "content.get",
+  67: "content.commit",
+  68: "content.search",
+  69: "content.locate",
+  70: "content.backlinks",
+  71: "content.chartTemplates",
+  72: "content.charts"
 }
 export const OP_FORMS: Partial<Record<OpName, 'upload' | 'download'>> = {
   "assets.upload": "upload",
@@ -236,8 +254,8 @@ export const OP_FORMS: Partial<Record<OpName, 'upload' | 'download'>> = {
   "export.download": "download",
   "import.upload": "upload"
 }
-export const READ_ONLY_OPS: readonly number[] = [35, 1, 3, 9, 10, 11, 16, 18, 22, 24, 27, 29, 31, 37, 38, 43, 47, 51, 53, 55, 58, 61, 62, 63]
-export const IDEMPOTENT_OPS: readonly number[] = [1, 3, 9, 10, 11, 16, 18, 22, 24, 27, 29, 31, 37, 38, 43, 47, 51, 53, 55, 58, 61, 62, 63]
+export const READ_ONLY_OPS: readonly number[] = [35, 1, 3, 9, 10, 11, 16, 18, 22, 24, 27, 29, 31, 37, 38, 43, 47, 51, 53, 55, 58, 61, 62, 63, 64, 65, 66, 68, 69, 70, 71, 72]
+export const IDEMPOTENT_OPS: readonly number[] = [1, 3, 9, 10, 11, 16, 18, 22, 24, 27, 29, 31, 37, 38, 43, 47, 51, 53, 55, 58, 61, 62, 63, 64, 65, 66, 68, 69, 70, 71, 72]
 export const MOD_OP_FLAG = 2147483648
 export const MOD_LOCAL_MASK = 65535
 export const MOD_INDEX_SHIFT = 16
@@ -315,7 +333,16 @@ export const OP_META: Partial<Record<number, OpMeta>> = {
   60: {"scope":"project","access":"owner","field":"id","permission":"project.owner","resultKind":"collection"},
   61: {"scope":"project","access":"owner","field":"id","permission":"project.owner","resultKind":"collection"},
   62: {"scope":"server","permission":"server.audit.read","resultKind":"collection"},
-  63: {"scope":"project","access":"owner","field":"id","permission":"project.owner","resultKind":"collection"}
+  63: {"scope":"project","access":"owner","field":"id","permission":"project.owner","resultKind":"collection"},
+  64: {"scope":"project","access":"read","field":"id","permission":"project.read","resultKind":"single"},
+  65: {"scope":"project","access":"read","field":"id","permission":"project.read","resultKind":"collection"},
+  66: {"scope":"project","access":"read","field":"id","permission":"project.read","resultKind":"single"},
+  67: {"scope":"project","access":"write","field":"id","permission":"project.write","resultKind":"single"},
+  68: {"scope":"project","access":"read","field":"id","permission":"project.read","resultKind":"collection"},
+  69: {"scope":"project","access":"read","field":"id","permission":"project.read","resultKind":"single"},
+  70: {"scope":"project","access":"read","field":"id","permission":"project.read","resultKind":"collection"},
+  71: {"scope":"project","access":"read","field":"id","permission":"project.read","resultKind":"collection"},
+  72: {"scope":"project","access":"read","field":"id","permission":"project.read","resultKind":"collection"}
 }
 export const OP_PERMISSIONS: Record<number, string> = {
   1: "project.list",
@@ -380,7 +407,16 @@ export const OP_PERMISSIONS: Record<number, string> = {
   60: "project.owner",
   61: "project.owner",
   62: "server.audit.read",
-  63: "project.owner"
+  63: "project.owner",
+  64: "project.read",
+  65: "project.read",
+  66: "project.read",
+  67: "project.write",
+  68: "project.read",
+  69: "project.read",
+  70: "project.read",
+  71: "project.read",
+  72: "project.read"
 }
 export const OP_PROJECT_GUARDS: Record<number, { access: ProjectAccessLevel; field: string }> = {
   3: { access: "read", field: "id" },
@@ -412,7 +448,16 @@ export const OP_PROJECT_GUARDS: Record<number, { access: ProjectAccessLevel; fie
   59: { access: "owner", field: "id" },
   60: { access: "owner", field: "id" },
   61: { access: "owner", field: "id" },
-  63: { access: "owner", field: "id" }
+  63: { access: "owner", field: "id" },
+  64: { access: "read", field: "id" },
+  65: { access: "read", field: "id" },
+  66: { access: "read", field: "id" },
+  67: { access: "write", field: "id" },
+  68: { access: "read", field: "id" },
+  69: { access: "read", field: "id" },
+  70: { access: "read", field: "id" },
+  71: { access: "read", field: "id" },
+  72: { access: "read", field: "id" }
 }
 export const OP_GRANTS: Record<number, string> = {
   1: "none",
@@ -477,7 +522,16 @@ export const OP_GRANTS: Record<number, string> = {
   60: "none",
   61: "none",
   62: "none",
-  63: "none"
+  63: "none",
+  64: "none",
+  65: "none",
+  66: "none",
+  67: "none",
+  68: "none",
+  69: "none",
+  70: "none",
+  71: "none",
+  72: "none"
 }
 export const OP_RESULT_KINDS: Record<number, string> = {
   1: "collection",
@@ -542,7 +596,16 @@ export const OP_RESULT_KINDS: Record<number, string> = {
   60: "collection",
   61: "collection",
   62: "collection",
-  63: "collection"
+  63: "collection",
+  64: "single",
+  65: "collection",
+  66: "single",
+  67: "single",
+  68: "collection",
+  69: "single",
+  70: "collection",
+  71: "collection",
+  72: "collection"
 }
 
 export type ErrorCode = "unauthorized" | "invalid_frame" | "unknown_op" | "invalid_request" | "invalid_kind" | "invalid_entity" | "invalid_delete" | "invalid_settings" | "invalid_project" | "invalid_commit_meta" | "project_exists" | "confirm_required" | "not_found" | "invalid_branch" | "invalid_search_cache" | "restore_failed" | "invalid_format" | "unsupported_media_type" | "asset_too_large" | "invalid_upload" | "payload_too_large" | "revision_conflict" | "asset_in_use" | "invalid_package" | "internal_error" | "forbidden" | "session_expired" | "invite_invalid" | "role_invalid" | "rate_limited" | "device_revoked"
