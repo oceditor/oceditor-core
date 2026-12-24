@@ -47,7 +47,7 @@ ops:
   auth.logout: 34
   # 返回当前身份与角色
   auth.whoami: 35
-  # 首启引导：用一次性引导码创建首个管理员（仅本机回环可用）
+  # 首启引导：用一次性引导码创建首个管理员（能力型：仅空库且存在未消费引导码时开放，不按回环地址判定）
   auth.bootstrap: 36
   # 管理员：服务器状态、用户、角色（权限字符）、权限标识、会话/设备、邀请码
   admin.status: 37
@@ -76,7 +76,7 @@ ops:
   projects.members.set: 59
   projects.members.remove: 60
   projects.members.candidates: 61
-  # 审计日志：服务器级（server.audit.read）与工程级（owner 或 server_admin）
+  # 审计日志：服务器级（server.audit.read）与工程级（仅工程 owner；server_admin 不再有跨工程特权）
   admin.audit.list: 62
   projects.audit.list: 63
 
@@ -151,6 +151,7 @@ opMeta:
   export.download: { scope: project, access: read, field: projectId, permission: project.read, resultKind: stream }
   # overwrite=true 时由服务端额外要求 owner（见规范 5.2）
   import.upload: { scope: project, access: write, field: projectId, permission: project.import, resultKind: stream }
+  # maintenance.report 带 projectId 时另需目标工程 read 作用域；repair 为 project write 作用域 + server.maintenance.run 操作权
   maintenance.report: { scope: global, permission: server.maintenance.run, resultKind: collection }
   maintenance.repair: { scope: project, access: write, field: projectId, permission: server.maintenance.run, resultKind: single }
   auth.login: { scope: auth, permission: auth.login, resultKind: single }

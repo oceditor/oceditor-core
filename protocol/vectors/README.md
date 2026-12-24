@@ -17,12 +17,14 @@
 
 覆盖清单：
 
-- `hello` / `hello-ack`（含压缩协商与 degraded）
-- `req` / `res-ok` / `res-error`（25 个错误码各一条）
-- `stream-upload` / `stream-download`（多分片、`MORE` 标志）
+- `hello` / `hello-ack`（握手与编码协商；`hello` 保留含历史 `token` 字段的编码样例）
+- `req-projects-list` / `res-ok` / `res-error`（请求、成功响应与固定状态码错误响应）
+- `stream-upload-first` / `stream-upload-last`（多分片、`MORE` 标志）
 - `compressed-deflate`（阈值与比率判定）
 - `unknown-field`（未知整数键透传）
 - `ext-data`（`x` 扩展命名空间）
 - `mod-op`（模组 opId 编址）
 - `crc32c`（校验位）
 - `ping` / `pong` / `bye`
+
+全部 31 个错误码的帧往返由 `tests/protocol-v2.test.ts` 遍历 `errors.yaml` 校验；如新增用例请同步本清单。
