@@ -150,6 +150,7 @@ export function summarizeNode(
       childCount,
       updatedAt: node.updatedAt,
       revision: node.revision,
+      nodeRevision: node.revision,
       ...(node.deletedAt ? { deletedAt: node.deletedAt } : {})
     }
   }
@@ -166,6 +167,7 @@ export function summarizeNode(
       childCount,
       updatedAt: node.updatedAt,
       revision: node.revision,
+      nodeRevision: node.revision,
       ...(node.deletedAt ? { deletedAt: node.deletedAt } : {})
     }
   }
@@ -176,7 +178,11 @@ export function summarizeNode(
     order: node.order,
     childCount
   })
-  return { ...base, ...(node.deletedAt ? { deletedAt: node.deletedAt } : {}) }
+  return {
+    ...base,
+    nodeRevision: node.revision,
+    ...(node.deletedAt ? { deletedAt: node.deletedAt } : {})
+  }
 }
 
 function includesText(haystack: string, needle: string): boolean {

@@ -149,15 +149,36 @@ export function buildSummariesForKeys(project: Project, keys: string[]): Content
   const results: ContentNodeSummary[] = []
   const nodes = project.entities.workNodes ?? []
   const articleMap = articleMapOf(project)
+  const nodeById = new Map(nodes.map((node) => [node.id, node]))
+  const nodeByTarget = new Map<string, WorkNode>()
+  const childCounts = new Map<string, number>()
+  for (const node of nodes) {
+    if (!node.deletedAt && node.nodeType === 'article' && node.targetKind && node.targetId) {
+      nodeByTarget.set(`${node.targetKind}:${node.targetId}`, node)
+    }
+    if (!node.deletedAt && node.parentId) {
+      childCounts.set(node.parentId, (childCounts.get(node.parentId) ?? 0) + 1)
+    }
+  }
+  const summarizeNodeCached = (node: WorkNode): ContentNodeSummary => {
+    const articleMapLocal = articleMap
+    const entity =
+      node.nodeType === 'article' && node.targetKind && node.targetId
+        ? articleMapLocal.get(`${node.targetKind}:${node.targetId}`)
+        : undefined
+    return summarizeNode(node, entity, childCounts.get(node.id) ?? 0)
+  }
   const seen = new Set<string>()
   for (const key of keys) {
-    const [kind, ...rest] = key.split(':')
-    const id = rest.join(':')
+    const separator = key.indexOf(':')
+    if (separator < 0) continue
+    const kind = key.slice(0, separator)
+    const id = key.slice(separator + 1)
     if (!kind || !id) continue
     if (kind === 'workNode') {
-      const node = nodes.find((item) => item.id === id)
+      const node = nodeById.get(id)
       if (!node) continue
-      const summary = summarizeNodeFromProject(project, node)
+      const summary = summarizeNodeCached(node)
       const dedupe = `${summary.nodeId}|${summary.targetKind ?? ''}:${summary.targetId ?? ''}`
       if (!seen.has(dedupe)) {
         seen.add(dedupe)
@@ -168,9 +189,9 @@ export function buildSummariesForKeys(project: Project, keys: string[]): Content
     if (isArticleKind(kind)) {
       const entity = articleMap.get(`${kind}:${id}`)
       if (!entity) continue
-      const node = nodes.find((item) => item.targetKind === kind && item.targetId === id)
+      const node = nodeByTarget.get(`${kind}:${id}`)
       const summary = node
-        ? summarizeNodeFromProject(project, node)
+        ? summarizeNodeCached(node)
         : summarizeEntity(kind, entity, { nodeId: '', workId: '', order: 0 })
       const dedupe = `${summary.nodeId}|${summary.targetKind ?? ''}:${summary.targetId ?? ''}`
       if (!seen.has(dedupe)) {
@@ -214,6 +235,12 @@ export function collectQuerySummaries(project: Project, query: ContentQuery): Co
   }
 
   const parentFilter = query.mode === 'tree' ? (query.parentId ?? undefined) : undefined
+  const childCountMap = new Map<string, number>()
+  for (const node of nodes) {
+    if (!node.deletedAt && node.parentId) {
+      childCountMap.set(node.parentId, (childCountMap.get(node.parentId) ?? 0) + 1)
+    }
+  }
   for (const node of nodes) {
     if (!includeDeleted && node.deletedAt) continue
     if (query.workId && node.workId !== query.workId) continue
@@ -224,7 +251,7 @@ export function collectQuerySummaries(project: Project, query: ContentQuery): Co
       entity = articleMap.get(`${node.targetKind}:${node.targetId}`)
       if (entity?.deletedAt && !includeDeleted) continue
     }
-    const summary = summarizeNode(node, entity, childCountOf(project, node))
+    const summary = summarizeNode(node, entity, childCountMap.get(node.id) ?? 0)
     if (query.updatedSince && summary.updatedAt < query.updatedSince) continue
     if (!matchesContentQuery(summary, query.filter)) continue
     items.push(summary)
@@ -241,6 +268,12 @@ export function buildAllArticleSummaries(project: Project, includeDeleted = fals
   const items: ContentNodeSummary[] = []
   const nodes = project.entities.workNodes ?? []
   const articleMap = articleMapOf(project)
+  const childCountMap = new Map<string, number>()
+  for (const node of nodes) {
+    if (!node.deletedAt && node.parentId) {
+      childCountMap.set(node.parentId, (childCountMap.get(node.parentId) ?? 0) + 1)
+    }
+  }
   for (const node of nodes) {
     if (!includeDeleted && node.deletedAt) continue
     let entity: ArticleEntity | undefined
@@ -248,7 +281,7 @@ export function buildAllArticleSummaries(project: Project, includeDeleted = fals
       entity = articleMap.get(`${node.targetKind}:${node.targetId}`)
       if (entity?.deletedAt && !includeDeleted) continue
     }
-    items.push(summarizeNode(node, entity, childCountOf(project, node)))
+    items.push(summarizeNode(node, entity, childCountMap.get(node.id) ?? 0))
   }
   const targeted = new Set(
     nodes

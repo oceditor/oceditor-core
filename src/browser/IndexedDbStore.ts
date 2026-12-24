@@ -1066,6 +1066,97 @@ export class IndexedDbStore implements ProjectStore, ContentStore {
     }
   }
 
+  /** 供旧页面按需加载：结构化实体完整，文章/条目只保留索引摘要占位，新集合为空。 */
+  async loadMetadataProject(projectId: string): Promise<Project> {
+    await this.ensureContentMigrated(projectId)
+    const db = await this.db()
+    const tx = db.transaction([PROJECTS, ENTITIES, CONTENT_INDEX, ASSETS], 'readonly')
+    const row = await requestToPromise(
+      tx.objectStore(PROJECTS).get(projectId) as IDBRequest<ProjectRow | undefined>
+    )
+    if (!row) throw new StoreNotFoundError('工程', projectId)
+    const indexRows = await requestToPromise(
+      tx.objectStore(CONTENT_INDEX).index('byProject').getAll(IDBKeyRange.only(projectId)) as IDBRequest<
+        ContentIndexRow[]
+      >
+    )
+    const entities = emptyEntities()
+    const keepFromEntities = new Set(['character', 'relation', 'event', 'map', 'work', 'workNode'])
+    for (const indexRow of indexRows) {
+      if (!keepFromEntities.has(indexRow.kind)) continue
+      const entityRow = await requestToPromise(
+        tx.objectStore(ENTITIES).get([projectId, indexRow.kind, indexRow.id]) as IDBRequest<
+          EntityRow | undefined
+        >
+      )
+      if (!entityRow) continue
+      const collection = ENTITY_KIND_TO_COLLECTION[indexRow.kind as EntityKind]
+      if (collection) (entities[collection] as unknown as unknown[]).push(entityRow.data)
+    }
+    const firstCategory = row.settings.categories[0]?.id ?? 'cat_other'
+    const documentStatuses = new Set(['idea', 'draft', 'revised', 'final'])
+    const entryStatuses = new Set(['concept', 'draft', 'active', 'archived'])
+    for (const indexRow of indexRows) {
+      if (indexRow.kind === 'document') {
+        const status = documentStatuses.has(indexRow.status) ? indexRow.status : 'draft'
+        entities.documents.push({
+          id: indexRow.id,
+          title: indexRow.title || '未命名文档',
+          order: 0,
+          content: { type: 'doc', content: [] },
+          contentText: '',
+          wordCount: indexRow.wordCount,
+          status: status as Project['entities']['documents'][number]['status'],
+          tags: indexRow.tags ?? [],
+          entityRefs: [],
+          summary: indexRow.summary,
+          ...(indexRow.deletedAt ? { deletedAt: indexRow.deletedAt } : {}),
+          createdAt: indexRow.updatedAt,
+          updatedAt: indexRow.updatedAt,
+          revision: indexRow.revision
+        })
+      } else if (indexRow.kind === 'worldEntry') {
+        const status = entryStatuses.has(indexRow.status) ? indexRow.status : 'concept'
+        entities.worldEntries.push({
+          id: indexRow.id,
+          categoryId: indexRow.categoryId || firstCategory,
+          title: indexRow.title || '未命名条目',
+          aliases: [],
+          summary: indexRow.summary,
+          body: { type: 'doc', content: [] },
+          bodyText: '',
+          fields: {},
+          tags: indexRow.tags ?? [],
+          status: status as Project['entities']['worldEntries'][number]['status'],
+          linkedEntityRefs: [],
+          ...(indexRow.deletedAt ? { deletedAt: indexRow.deletedAt } : {}),
+          createdAt: indexRow.updatedAt,
+          updatedAt: indexRow.updatedAt,
+          revision: indexRow.revision
+        })
+      }
+    }
+    const assetRows = await requestToPromise(
+      tx.objectStore(ASSETS).index('byProject').getAll(IDBKeyRange.only(projectId)) as IDBRequest<
+        AssetRow[]
+      >
+    )
+    return {
+      formatVersion: 1,
+      id: row.id,
+      name: row.name,
+      description: row.description,
+      ...(row.coverAssetId ? { coverAssetId: row.coverAssetId } : {}),
+      settings: row.settings,
+      entities,
+      assetIndex: assetRows.map((item) => item.meta).sort((a, b) => a.createdAt.localeCompare(b.createdAt)),
+      createdAt: row.createdAt,
+      updatedAt: row.updatedAt,
+      revision: row.revision,
+      ...(row.deletedAt ? { deletedAt: row.deletedAt } : {})
+    }
+  }
+
   // ------------------------------------------------------------ ContentStore
 
   private async ensureContentMigrated(projectId: string): Promise<ProjectRow> {

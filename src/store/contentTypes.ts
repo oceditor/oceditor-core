@@ -87,6 +87,8 @@ export interface ContentNodeSummary {
   childCount: number
   updatedAt: string
   revision?: number
+  /** 工作树节点自身版本，用于移动/重命名/删除节点时的 baseRevision。 */
+  nodeRevision?: number
   currency?: Currency
   deletedAt?: string
 }

@@ -82,7 +82,16 @@ export const REPO_OPS = [
   'projects.members.remove',
   'projects.members.candidates',
   'admin.audit.list',
-  'projects.audit.list'
+  'projects.audit.list',
+  'content.shell',
+  'content.list',
+  'content.get',
+  'content.commit',
+  'content.search',
+  'content.locate',
+  'content.backlinks',
+  'content.chartTemplates',
+  'content.charts'
 ] as const
 
 export type OpName = (typeof REPO_OPS)[number]
@@ -253,6 +262,15 @@ export interface OpPayloadMap {
   'projects.members.candidates': { id: string }
   'admin.audit.list': AuditFilterPayload
   'projects.audit.list': AuditFilterPayload & { id: string }
+  'content.shell': { id: string }
+  'content.list': { id: string; query?: Record<string, unknown> }
+  'content.get': { id: string; kind: string; targetId: string }
+  'content.commit': { id: string; batch?: Record<string, unknown> }
+  'content.search': { id: string; query?: Record<string, unknown> }
+  'content.locate': { id: string; kind: string; targetId: string }
+  'content.backlinks': { id: string; target?: Record<string, unknown> }
+  'content.chartTemplates': { id: string }
+  'content.charts': { id: string; query?: Record<string, unknown> }
 }
 
 export interface OpResultMap {
@@ -315,6 +333,15 @@ export interface OpResultMap {
   'projects.members.candidates': { users: Array<Record<string, unknown>> }
   'admin.audit.list': { logs: Array<Record<string, unknown>>; hasMore: boolean }
   'projects.audit.list': { logs: Array<Record<string, unknown>>; hasMore: boolean }
+  'content.shell': Record<string, unknown>
+  'content.list': Record<string, unknown>
+  'content.get': Record<string, unknown>
+  'content.commit': Record<string, unknown>
+  'content.search': Record<string, unknown>
+  'content.locate': Record<string, unknown> | null
+  'content.backlinks': Array<Record<string, unknown>>
+  'content.chartTemplates': Array<Record<string, unknown>>
+  'content.charts': Array<Record<string, unknown>>
 }
 
 export type RequestOpName = Exclude<OpName, BinaryOpName | UploadOpName>

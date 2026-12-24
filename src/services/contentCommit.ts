@@ -16,7 +16,6 @@ import { diffEntity } from './history'
 import { WORK_KIND_DEFS } from '../model/defaults'
 import { findAnchorIssues } from './currency'
 import { validateChartValues } from './charts'
-import { canMoveNode } from './workTree'
 import { CHART_MAX_DIMENSIONS, CHART_MIN_DIMENSIONS } from '../schema'
 
 type UnknownRecord = Record<string, unknown>
@@ -101,6 +100,7 @@ export function validateContentBatch(project: Project, batch: ContentCommitBatch
 
   // 节点归属、target 类型允许、唯一 target
   const seenTargets = new Map<string, string>()
+  const nodeMap = new Map(liveNodes.map((node) => [node.id, node]))
   for (const node of liveNodes) {
     const work = workMap.get(node.workId)
     if (!work) {
@@ -143,15 +143,43 @@ export function validateContentBatch(project: Project, batch: ContentCommitBatch
       })
     }
     if (node.parentId) {
-      const move = canMoveNode(nodes, node.id, node.parentId)
-      if (!move.ok) {
+      const parent = nodeMap.get(node.parentId)
+      let reason = ''
+      if (node.parentId === node.id) reason = '不能把节点移动到自身下面'
+      else if (!parent) reason = '目标父节点不存在'
+      else if (parent.workId !== node.workId) reason = '不能跨作品移动节点'
+      if (reason) {
         issues.push({
           code: 'node_parent_invalid',
-          message: `节点 ${node.id} 的父节点非法：${move.reason ?? ''}`,
+          message: `节点 ${node.id} 的父节点非法：${reason}`,
           path: `workNodes.${node.id}.parentId`
         })
       }
     }
+  }
+
+  // O(n) 环检测（三色标记）：仅对父子链走到自身的节点报告一次
+  const color = new Map<string, number>()
+  for (const node of liveNodes) {
+    if ((color.get(node.id) ?? 0) !== 0) continue
+    const trail: string[] = []
+    let cursor: WorkNode | undefined = node
+    while (cursor) {
+      const state = color.get(cursor.id) ?? 0
+      if (state === 1) {
+        issues.push({
+          code: 'node_parent_invalid',
+          message: `节点 ${cursor.id} 的父子关系形成环`,
+          path: `workNodes.${cursor.id}.parentId`
+        })
+        break
+      }
+      if (state === 2) break
+      color.set(cursor.id, 1)
+      trail.push(cursor.id)
+      cursor = cursor.parentId ? nodeMap.get(cursor.parentId) : undefined
+    }
+    for (const id of trail) color.set(id, 2)
   }
 
   // 物理删除目录节点时不允许留下孤立子节点

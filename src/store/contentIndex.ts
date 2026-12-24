@@ -219,6 +219,7 @@ export function indexRowToSummary(row: ContentIndexRow, childCount = 0): Content
         childCount,
         updatedAt: row.updatedAt,
         revision: row.revision,
+        nodeRevision: row.revision,
         ...(row.deletedAt ? { deletedAt: row.deletedAt } : {})
       }
     }
@@ -239,6 +240,7 @@ export function indexRowToSummary(row: ContentIndexRow, childCount = 0): Content
       childCount,
       updatedAt: row.targetUpdatedAt || row.updatedAt,
       revision: row.targetRevision ?? row.revision,
+      nodeRevision: row.revision,
       ...(row.targetCurrency ? { currency: structuredClone(row.targetCurrency) } : {}),
       ...(row.deletedAt || row.targetDeletedAt ? { deletedAt: row.deletedAt ?? row.targetDeletedAt } : {})
     }

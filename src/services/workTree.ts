@@ -69,6 +69,13 @@ export function buildTree(nodes: WorkNode[], workId?: string): TreeNode[] {
 }
 
 export function collectDescendantNodes(nodes: WorkNode[], nodeId: string, includeSelf = false): WorkNode[] {
+  const childrenMap = new Map<string, WorkNode[]>()
+  for (const node of nodes) {
+    if (!node.parentId) continue
+    const bucket = childrenMap.get(node.parentId)
+    if (bucket) bucket.push(node)
+    else childrenMap.set(node.parentId, [node])
+  }
   const result: WorkNode[] = []
   const queue: string[] = [nodeId]
   const seen = new Set<string>()
@@ -76,11 +83,9 @@ export function collectDescendantNodes(nodes: WorkNode[], nodeId: string, includ
     const current = queue.shift()!
     if (seen.has(current)) continue
     seen.add(current)
-    for (const node of nodes) {
-      if (node.parentId === current) {
-        result.push(node)
-        queue.push(node.id)
-      }
+    for (const child of childrenMap.get(current) ?? []) {
+      result.push(child)
+      queue.push(child.id)
     }
   }
   if (includeSelf) {
