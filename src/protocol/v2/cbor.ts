@@ -243,6 +243,8 @@ function readHead(data: Uint8Array, offset: number): Scan {
   }
   if (info === 27) {
     if (offset + 9 > data.byteLength) throw new CborError('CBOR 数据截断')
+    // major 7（浮点/简单值）的 8 字节是 IEEE 754 位模式而不是整数，交给 decodeItem 解释
+    if (major === MAJOR_SIMPLE) return { major, value: 0, next: offset + 9 }
     const view = new DataView(data.buffer, data.byteOffset + offset + 1, 8)
     const big = view.getBigUint64(0, false)
     if (big > BigInt(Number.MAX_SAFE_INTEGER)) throw new CborError('CBOR 整数超出安全范围')

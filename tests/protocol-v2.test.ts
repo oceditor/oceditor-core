@@ -165,6 +165,14 @@ describe('CBOR 字段字典', () => {
     expect(decoded.x).toEqual(value.x)
   })
 
+  it('float64（0xFB）可以正常编解码，不被误判成超出安全范围的整数', () => {
+    for (const value of [0.5, 0.0007, -0.5, 123.456]) {
+      expect(decodeCbor(encodeCbor(value))).toBe(value)
+    }
+    // 0xFB + 0.5 的 IEEE 754 位模式
+    expect(decodeCbor(bytesOf('fb3fe0000000000000'))).toBe(0.5)
+  })
+
   it('拒绝不定长 CBOR 与截断数据', () => {
     expect(() => decodeCbor(bytesOf('9f01'))).toThrow(CborError)
     expect(() => decodeCbor(bytesOf('a1'))).toThrow(CborError)
