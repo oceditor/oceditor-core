@@ -62,7 +62,7 @@ import { newId, nowIso } from '../utils/id'
 import { branchColor, DEFAULT_BRANCH_NAME, ensureDefaultBranch } from '../services/branches'
 import { openWorkspaceDatabase, WORKSPACE_STORES } from './database'
 import { applyEntityPatch, buildContentCommitChanges, validateContentBatch } from '../services/contentCommit'
-import { matchesContentQuery, paginateSummaries } from '../services/contentQuery'
+import { matchesContentQuery, paginateSummaries, stripHeavyEntity } from '../services/contentQuery'
 import {
   buildArticleIndexRow,
   buildChartTemplateIndexRow,
@@ -1081,7 +1081,18 @@ export class IndexedDbStore implements ProjectStore, ContentStore {
       >
     )
     const entities = emptyEntities()
-    const keepFromEntities = new Set(['character', 'relation', 'event', 'map', 'work', 'workNode'])
+    // 货币/五维图/模板也要保留（只裁掉货币正文）：workNode 会引用它们，缺了会让数据检查误判成“节点指向的文章不存在”并自动修复删节点
+    const keepFromEntities = new Set([
+      'character',
+      'relation',
+      'event',
+      'map',
+      'work',
+      'workNode',
+      'currency',
+      'chartTemplate',
+      'chart'
+    ])
     for (const indexRow of indexRows) {
       if (!keepFromEntities.has(indexRow.kind)) continue
       const entityRow = await requestToPromise(
@@ -1091,7 +1102,13 @@ export class IndexedDbStore implements ProjectStore, ContentStore {
       )
       if (!entityRow) continue
       const collection = ENTITY_KIND_TO_COLLECTION[indexRow.kind as EntityKind]
-      if (collection) (entities[collection] as unknown as unknown[]).push(entityRow.data)
+      if (collection) {
+        const data =
+          indexRow.kind === 'currency'
+            ? stripHeavyEntity('currency', entityRow.data as never)
+            : entityRow.data
+        ;(entities[collection] as unknown as unknown[]).push(data)
+      }
     }
     const firstCategory = row.settings.categories[0]?.id ?? 'cat_other'
     const documentStatuses = new Set(['idea', 'draft', 'revised', 'final'])

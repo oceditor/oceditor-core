@@ -423,9 +423,12 @@ export function buildMetadataProject(project: Project): Project {
   next.entities.worldEntries = next.entities.worldEntries.map(
     (entry) => stripHeavyEntity('worldEntry', entry) as WorldEntry
   )
-  next.entities.currencies = []
-  next.entities.chartTemplates = []
-  next.entities.charts = []
+  // 货币/五维图/模板不裁空：workNode 会引用它们，缺了会让数据检查误判并自动修复删节点
+  next.entities.currencies = (next.entities.currencies ?? []).map(
+    (currency) => stripHeavyEntity('currency', currency) as Currency
+  )
+  next.entities.chartTemplates = next.entities.chartTemplates ?? []
+  next.entities.charts = next.entities.charts ?? []
   return next
 }
 
