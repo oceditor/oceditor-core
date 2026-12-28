@@ -89,6 +89,8 @@ ops:
   content.backlinks: 70
   content.chartTemplates: 71
   content.charts: 72
+  # 运行日志查询：读取服务端内存环形缓冲（仅含达到当前日志级别的条目）
+  admin.logs.list: 73
 
 # 传输形态：request=一问一答；upload=REQ 开始 + STREAM 上行；download=REQ 开始 + STREAM 下行
 forms:
@@ -132,6 +134,7 @@ readOnly:
   - content.backlinks
   - content.chartTemplates
   - content.charts
+  - admin.logs.list
 
 # op 权限与作用域声明（全量必填，codegen 强制校验，禁止默认放行）。
 # scope: auth | global | project | server
@@ -212,6 +215,7 @@ opMeta:
   content.backlinks: { scope: project, access: read, field: id, permission: project.read, resultKind: collection }
   content.chartTemplates: { scope: project, access: read, field: id, permission: project.read, resultKind: collection }
   content.charts: { scope: project, access: read, field: id, permission: project.read, resultKind: collection }
+  admin.logs.list: { scope: server, permission: server.logs.read, resultKind: collection }
 
 # 幂等标注：网络重试安全（flagsB.IDEMPOTENT 由服务端在 RES 上声明；客户端 REQ 不得置位）
 idempotent:
@@ -246,3 +250,4 @@ idempotent:
   - content.backlinks
   - content.chartTemplates
   - content.charts
+  - admin.logs.list

@@ -361,3 +361,8 @@ fields:
   filter: 350
   nodeId: 351
   items: 352
+  # --- 运行日志查询 (353-356) ---
+  at: 353
+  level: 354
+  afterSeq: 355
+  beforeSeq: 356

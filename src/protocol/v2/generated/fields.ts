@@ -333,7 +333,11 @@ export const FIELD_IDS: Record<string, number> = {
   "sort": 349,
   "filter": 350,
   "nodeId": 351,
-  "items": 352
+  "items": 352,
+  "at": 353,
+  "level": 354,
+  "afterSeq": 355,
+  "beforeSeq": 356
 }
 export const FIELD_NAMES: Record<number, string> = {
   1: "id",
@@ -664,5 +668,9 @@ export const FIELD_NAMES: Record<number, string> = {
   349: "sort",
   350: "filter",
   351: "nodeId",
-  352: "items"
+  352: "items",
+  353: "at",
+  354: "level",
+  355: "afterSeq",
+  356: "beforeSeq"
 }
