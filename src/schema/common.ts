@@ -123,6 +123,15 @@ export type Era = z.infer<typeof EraSchema>
 export const ThemeSchema = z.enum(['light', 'dark', 'system'])
 export type Theme = z.infer<typeof ThemeSchema>
 
+export const ExportImageSettingsSchema = z.object({
+  allowExport: z.boolean().default(true),
+  forceWatermark: z.boolean().default(false),
+  watermark: z.enum(['corner', 'tile', 'full']).default('tile'),
+  watermarkText: z.string().default('OCEditor · {project} · {title}'),
+  watermarkOpacity: z.number().min(0.05).max(1).default(0.18)
+})
+export type ExportImageSettings = z.infer<typeof ExportImageSettingsSchema>
+
 export const SettingsSchema = z.object({
   locale: z.literal('zh-CN'),
   theme: ThemeSchema,
@@ -131,7 +140,8 @@ export const SettingsSchema = z.object({
   relationTypes: z.array(RelationTypeSchema),
   eras: z.array(EraSchema),
   trashRetentionDays: z.number().int().min(1).max(3650).optional(),
-  autoPurgeTrash: z.boolean().optional()
+  autoPurgeTrash: z.boolean().optional(),
+  exportImage: ExportImageSettingsSchema.optional()
 })
 export type Settings = z.infer<typeof SettingsSchema>
 
