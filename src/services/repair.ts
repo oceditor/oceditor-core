@@ -64,6 +64,35 @@ export function inspectProject(project: Project): RepairReport {
   }
 }
 
+type ProjectEntities = Project['entities']
+type EntityCollectionKey = keyof ProjectEntities
+type EntityOf<K extends EntityCollectionKey> = NonNullable<ProjectEntities[K]>[number]
+
+/** 只复制命中的集合数组与被修改的实体，未改动实体保持同一引用。 */
+function patchEntityAt<K extends EntityCollectionKey>(
+  project: Project,
+  collection: K,
+  id: string,
+  mutate: (entity: EntityOf<K>) => EntityOf<K> | null
+): { project: Project; changed: boolean } {
+  const list = project.entities[collection] as unknown as Array<{ id: string }> | undefined
+  if (!list) return { project, changed: false }
+  const index = list.findIndex((item) => item.id === id)
+  if (index < 0) return { project, changed: false }
+  const current = list[index] as unknown as EntityOf<K>
+  const updated = mutate(current)
+  if (!updated || updated === current) return { project, changed: false }
+  const nextList = list.slice()
+  nextList[index] = updated as unknown as { id: string }
+  return {
+    project: {
+      ...project,
+      entities: { ...project.entities, [collection]: nextList as never }
+    },
+    changed: true
+  }
+}
+
 /** 按路径修复常见的数据问题。safeOnly=true 时只处理确定安全的项。 */
 export function repairProject(project: Project, safeOnly = true): RepairResult {
   const before = inspectProject(project)
@@ -72,11 +101,21 @@ export function repairProject(project: Project, safeOnly = true): RepairResult {
     return { project, report: before, fixed: 0, remaining: before.issues.length }
   }
 
-  const next = structuredClone(project) as Project
+  let next: Project = project
   const at = nowIso()
   const fallbackCategory = next.settings.categories[0]?.id
   const fallbackRelationType = next.settings.relationTypes[0]?.id
   let fixed = 0
+
+  const patch = <K extends EntityCollectionKey>(
+    collection: K,
+    id: string,
+    mutate: (entity: EntityOf<K>) => EntityOf<K> | null
+  ): boolean => {
+    const result = patchEntityAt(next, collection, id, mutate)
+    next = result.project
+    return result.changed
+  }
 
   for (const issue of targets) {
     const segments = issue.path.split('.')
@@ -84,250 +123,281 @@ export function repairProject(project: Project, safeOnly = true): RepairResult {
     if (!collection || !id) continue
 
     if (collection === 'worldEntries' && field === 'categoryId' && fallbackCategory) {
-      const entry = next.entities.worldEntries.find((item) => item.id === id)
-      if (entry && entry.categoryId !== fallbackCategory) {
-        entry.categoryId = fallbackCategory
-        entry.updatedAt = at
+      const targetCategory = fallbackCategory
+      if (
+        patch('worldEntries', id, (entry) =>
+          entry.categoryId !== targetCategory
+            ? { ...entry, categoryId: targetCategory, updatedAt: at }
+            : null
+        )
+      ) {
         fixed += 1
       }
       continue
     }
     if (collection === 'worldEntries' && field === 'parentId') {
-      const entry = next.entities.worldEntries.find((item) => item.id === id)
-      if (entry?.parentId) {
-        entry.parentId = undefined
-        entry.updatedAt = at
+      if (patch('worldEntries', id, (entry) => (entry.parentId ? { ...entry, parentId: undefined, updatedAt: at } : null))) {
         fixed += 1
       }
       continue
     }
     if (collection === 'worldEntries' && field === 'linkedEntityRefs') {
-      const entry = next.entities.worldEntries.find((item) => item.id === id)
-      if (entry) {
-        const known = knownRefs(next)
-        const kept = entry.linkedEntityRefs.filter((ref) => known(ref.kind, ref.id))
-        if (kept.length !== entry.linkedEntityRefs.length) {
-          entry.linkedEntityRefs = kept
-          entry.updatedAt = at
-          fixed += 1
-        }
+      const known = knownRefs(next)
+      if (
+        patch('worldEntries', id, (entry) => {
+          const kept = entry.linkedEntityRefs.filter((ref) => known(ref.kind, ref.id))
+          if (kept.length === entry.linkedEntityRefs.length) return null
+          return { ...entry, linkedEntityRefs: kept, updatedAt: at }
+        })
+      ) {
+        fixed += 1
       }
       continue
     }
     if (collection === 'documents' && field === 'parentId') {
-      const doc = next.entities.documents.find((item) => item.id === id)
-      if (doc?.parentId) {
-        doc.parentId = undefined
-        doc.updatedAt = at
+      if (patch('documents', id, (doc) => (doc.parentId ? { ...doc, parentId: undefined, updatedAt: at } : null))) {
         fixed += 1
       }
       continue
     }
     if (collection === 'events' && field === 'date') {
-      const event = next.entities.events.find((item) => item.id === id)
-      if (event?.date.eraId) {
-        event.date.eraId = undefined
-        event.updatedAt = at
+      if (
+        patch('events', id, (event) =>
+          event.date.eraId ? { ...event, date: { ...event.date, eraId: undefined }, updatedAt: at } : null
+        )
+      ) {
         fixed += 1
       }
       continue
     }
     if (collection === 'events' && field === 'entityRefs') {
-      const event = next.entities.events.find((item) => item.id === id)
-      if (event) {
-        const known = knownRefs(next)
-        const kept = event.entityRefs.filter((ref) => known(ref.kind, ref.id))
-        if (kept.length !== event.entityRefs.length) {
-          event.entityRefs = kept
-          event.updatedAt = at
-          fixed += 1
-        }
+      const known = knownRefs(next)
+      if (
+        patch('events', id, (event) => {
+          const kept = event.entityRefs.filter((ref) => known(ref.kind, ref.id))
+          if (kept.length === event.entityRefs.length) return null
+          return { ...event, entityRefs: kept, updatedAt: at }
+        })
+      ) {
+        fixed += 1
       }
       continue
     }
     if (collection === 'relations' && (!field || field === 'typeId')) {
-      const relation = next.entities.relations.find((item) => item.id === id)
-      if (!relation || isDeleted(relation)) continue
       const known = knownRefs(next)
-      const dangling = !known(relation.from.kind, relation.from.id) || !known(relation.to.kind, relation.to.id)
-      const selfLoop = relation.from.kind === relation.to.kind && relation.from.id === relation.to.id
-      if (dangling || selfLoop) {
-        relation.deletedAt = at
-        relation.updatedAt = at
+      const relationType = fallbackRelationType
+      if (
+        patch('relations', id, (relation) => {
+          if (isDeleted(relation)) return null
+          const dangling = !known(relation.from.kind, relation.from.id) || !known(relation.to.kind, relation.to.id)
+          const selfLoop = relation.from.kind === relation.to.kind && relation.from.id === relation.to.id
+          if (dangling || selfLoop) {
+            return { ...relation, deletedAt: at, updatedAt: at }
+          }
+          if (
+            field === 'typeId' &&
+            !next.settings.relationTypes.some((type) => type.id === relation.typeId)
+          ) {
+            if (relationType) return { ...relation, typeId: relationType, updatedAt: at }
+            return { ...relation, deletedAt: at, updatedAt: at }
+          }
+          return null
+        })
+      ) {
         fixed += 1
-      } else if (field === 'typeId' && !next.settings.relationTypes.some((type) => type.id === relation.typeId)) {
-        if (fallbackRelationType) {
-          relation.typeId = fallbackRelationType
-          relation.updatedAt = at
-          fixed += 1
-        } else {
-          relation.deletedAt = at
-          relation.updatedAt = at
-          fixed += 1
-        }
       }
       continue
     }
     if (collection === 'characters' && field === 'avatarAssetId') {
-      const character = next.entities.characters.find((item) => item.id === id)
-      if (character?.avatarAssetId) {
-        character.avatarAssetId = undefined
-        character.updatedAt = at
+      if (
+        patch('characters', id, (character) =>
+          character.avatarAssetId ? { ...character, avatarAssetId: undefined, updatedAt: at } : null
+        )
+      ) {
         fixed += 1
       }
       continue
     }
     if (collection === 'characters' && field === 'gallery') {
-      const character = next.entities.characters.find((item) => item.id === id)
-      if (character) {
-        const assetIds = new Set(next.assetIndex.map((asset) => asset.id))
-        const kept = character.gallery.filter((assetId) => assetIds.has(assetId))
-        if (kept.length !== character.gallery.length) {
-          character.gallery = kept
-          character.updatedAt = at
-          fixed += 1
-        }
+      const assetIds = new Set(next.assetIndex.map((asset) => asset.id))
+      if (
+        patch('characters', id, (character) => {
+          const kept = character.gallery.filter((assetId) => assetIds.has(assetId))
+          if (kept.length === character.gallery.length) return null
+          return { ...character, gallery: kept, updatedAt: at }
+        })
+      ) {
+        fixed += 1
       }
       continue
     }
     if (collection === 'maps' && field === 'imageAssetId') {
-      const map = next.entities.maps.find((item) => item.id === id)
-      if (map?.imageAssetId) {
-        map.imageAssetId = undefined
-        map.updatedAt = at
+      if (
+        patch('maps', id, (map) => (map.imageAssetId ? { ...map, imageAssetId: undefined, updatedAt: at } : null))
+      ) {
         fixed += 1
       }
       continue
     }
     if (collection === 'maps' && field === 'markers' && segments[3]) {
-      const map = next.entities.maps.find((item) => item.id === id)
-      const marker = map?.markers.find((item) => item.id === segments[3])
-      if (marker?.entityRef) {
-        marker.entityRef = undefined
+      const markerId = segments[3]
+      if (
+        patch('maps', id, (map) => {
+          const marker = map.markers.find((item) => item.id === markerId)
+          if (!marker?.entityRef) return null
+          return {
+            ...map,
+            markers: map.markers.map((item) =>
+              item.id === markerId ? { ...item, entityRef: undefined } : item
+            )
+          }
+        })
+      ) {
         fixed += 1
       }
       continue
     }
     if (collection === 'workNodes') {
-      const node = next.entities.workNodes?.find((item) => item.id === id)
-      if (!node || node.deletedAt) continue
       if (field === 'parentId') {
-        delete node.parentId
-        node.updatedAt = at
-        fixed += 1
+        if (patch('workNodes', id, (node) => (node.deletedAt ? null : { ...node, parentId: undefined, updatedAt: at }))) {
+          fixed += 1
+        }
         continue
       }
       if (field === 'targetId' || field === 'targetKind' || field === 'workId') {
-        const work = next.entities.works?.find((item) => item.id === node.workId && !item.deletedAt)
         const known = knownRefs(next)
-        const missingTarget =
-          node.nodeType === 'article' &&
-          (!node.targetKind || !node.targetId || !known(node.targetKind, node.targetId))
-        const disallowed =
-          Boolean(work) &&
-          node.nodeType === 'article' &&
-          node.targetKind !== undefined &&
-          work !== undefined &&
-          !['novel', 'worldbook', 'setting', 'characterbook', 'chronicle', 'custom'].includes(work.kind)
-        const duplicate =
-          node.nodeType === 'article' &&
-          node.targetKind &&
-          node.targetId &&
-          (next.entities.workNodes ?? []).some(
-            (other) =>
-              other.id !== node.id &&
-              !other.deletedAt &&
-              other.targetKind === node.targetKind &&
-              other.targetId === node.targetId
-          )
-        if (missingTarget || disallowed || duplicate || !work) {
-          node.deletedAt = at
-          node.updatedAt = at
+        if (
+          patch('workNodes', id, (node) => {
+            if (node.deletedAt) return null
+            const work = next.entities.works?.find((item) => item.id === node.workId && !item.deletedAt)
+            const missingTarget =
+              node.nodeType === 'article' &&
+              (!node.targetKind || !node.targetId || !known(node.targetKind, node.targetId))
+            const disallowed =
+              Boolean(work) &&
+              node.nodeType === 'article' &&
+              node.targetKind !== undefined &&
+              work !== undefined &&
+              !['novel', 'worldbook', 'setting', 'characterbook', 'chronicle', 'custom'].includes(work.kind)
+            const duplicate =
+              node.nodeType === 'article' &&
+              node.targetKind &&
+              node.targetId &&
+              (next.entities.workNodes ?? []).some(
+                (other) =>
+                  other.id !== node.id &&
+                  !other.deletedAt &&
+                  other.targetKind === node.targetKind &&
+                  other.targetId === node.targetId
+              )
+            if (missingTarget || disallowed || duplicate || !work) {
+              return { ...node, deletedAt: at, updatedAt: at }
+            }
+            return null
+          })
+        ) {
           fixed += 1
         }
       }
       continue
     }
     if (collection === 'currencies') {
-      const currency = next.entities.currencies?.find((item) => item.id === id)
-      if (!currency || currency.deletedAt) continue
       const ids = new Set(
         (next.entities.currencies ?? []).filter((item) => !item.deletedAt).map((item) => item.id)
       )
-      const seenCustom = new Set<string>()
-      const keptAnchors = currency.anchors.filter((anchor) => {
-        if (anchor.type === 'currency') {
-          if (anchor.targetCurrencyId === currency.id || !ids.has(anchor.targetCurrencyId)) return false
-          return Number.isFinite(anchor.rate) && anchor.rate > 0
-        }
-        if (!anchor.name.trim()) return false
-        if (!Number.isFinite(anchor.quantityPerUnit) || anchor.quantityPerUnit <= 0) return false
-        if (anchor.price) {
-          if (!Number.isFinite(anchor.price.amount) || anchor.price.amount <= 0) return false
-          if (anchor.price.currency.type === 'world') {
-            const target = anchor.price.currency.currencyId
-            if (target === currency.id || !ids.has(target)) return false
-          } else if (!anchor.price.currency.code.trim()) return false
-        }
-        return true
-      })
-      const keptRates = currency.customRates.filter((rate) => {
-        if (rate.targetCurrencyId === currency.id || !ids.has(rate.targetCurrencyId)) return false
-        if (!Number.isFinite(rate.rate) || rate.rate <= 0) return false
-        if (seenCustom.has(rate.targetCurrencyId)) return false
-        seenCustom.add(rate.targetCurrencyId)
-        return true
-      })
-      if (keptAnchors.length !== currency.anchors.length || keptRates.length !== currency.customRates.length) {
-        currency.anchors = keptAnchors
-        currency.customRates = keptRates
-        currency.updatedAt = at
+      if (
+        patch('currencies', id, (currency) => {
+          if (currency.deletedAt) return null
+          const seenCustom = new Set<string>()
+          const keptAnchors = currency.anchors.filter((anchor) => {
+            if (anchor.type === 'currency') {
+              if (anchor.targetCurrencyId === currency.id || !ids.has(anchor.targetCurrencyId)) return false
+              return Number.isFinite(anchor.rate) && anchor.rate > 0
+            }
+            if (!anchor.name.trim()) return false
+            if (!Number.isFinite(anchor.quantityPerUnit) || anchor.quantityPerUnit <= 0) return false
+            if (anchor.price) {
+              if (!Number.isFinite(anchor.price.amount) || anchor.price.amount <= 0) return false
+              if (anchor.price.currency.type === 'world') {
+                const target = anchor.price.currency.currencyId
+                if (target === currency.id || !ids.has(target)) return false
+              } else if (!anchor.price.currency.code.trim()) return false
+            }
+            return true
+          })
+          const keptRates = currency.customRates.filter((rate) => {
+            if (rate.targetCurrencyId === currency.id || !ids.has(rate.targetCurrencyId)) return false
+            if (!Number.isFinite(rate.rate) || rate.rate <= 0) return false
+            if (seenCustom.has(rate.targetCurrencyId)) return false
+            seenCustom.add(rate.targetCurrencyId)
+            return true
+          })
+          if (
+            keptAnchors.length === currency.anchors.length &&
+            keptRates.length === currency.customRates.length
+          ) {
+            return null
+          }
+          return { ...currency, anchors: keptAnchors, customRates: keptRates, updatedAt: at }
+        })
+      ) {
         fixed += 1
       }
       continue
     }
     if (collection === 'charts') {
-      const chart = next.entities.charts?.find((item) => item.id === id)
-      if (!chart || chart.deletedAt) continue
       if (field === 'templateId') {
-        const template = (next.entities.chartTemplates ?? []).find((item) => item.id === chart.templateId)
-        if (chart.templateId && (!template || template.deletedAt)) {
-          delete chart.templateId
-          chart.updatedAt = at
+        if (
+          patch('charts', id, (chart) => {
+            if (chart.deletedAt) return null
+            const template = (next.entities.chartTemplates ?? []).find((item) => item.id === chart.templateId)
+            if (!chart.templateId || (template && !template.deletedAt)) return null
+            return { ...chart, templateId: undefined, updatedAt: at }
+          })
+        ) {
           fixed += 1
         }
         continue
       }
       if (field === 'target') {
-        if (chart.target) {
-          const known = knownRefs(next)
-          if (!known(chart.target.kind, chart.target.id)) {
-            delete chart.target
-            chart.updatedAt = at
-            fixed += 1
-          }
+        const known = knownRefs(next)
+        if (
+          patch('charts', id, (chart) => {
+            if (chart.deletedAt || !chart.target) return null
+            if (known(chart.target.kind, chart.target.id)) return null
+            return { ...chart, target: undefined, updatedAt: at }
+          })
+        ) {
+          fixed += 1
         }
         continue
       }
       if (field === 'values') {
-        const template = chart.templateId
-          ? (next.entities.chartTemplates ?? []).find((item) => item.id === chart.templateId && !item.deletedAt)
-          : undefined
-        const dimensions = template ? template.dimensions : chart.dimensions
-        let changed = false
-        for (const dimension of dimensions) {
-          const value = chart.values[dimension.id]
-          if (value === undefined) continue
-          if (!Number.isFinite(value) || value < 0) {
-            chart.values[dimension.id] = 0
-            changed = true
-          } else if (value > dimension.max) {
-            chart.values[dimension.id] = dimension.max
-            changed = true
-          }
-        }
-        if (changed) {
-          chart.updatedAt = at
+        if (
+          patch('charts', id, (chart) => {
+            if (chart.deletedAt) return null
+            const template = chart.templateId
+              ? (next.entities.chartTemplates ?? []).find(
+                  (item) => item.id === chart.templateId && !item.deletedAt
+                )
+              : undefined
+            const dimensions = template ? template.dimensions : chart.dimensions
+            let nextValues: Record<string, number> | null = null
+            for (const dimension of dimensions) {
+              const value = chart.values[dimension.id]
+              if (value === undefined) continue
+              if (!Number.isFinite(value) || value < 0) {
+                nextValues ??= { ...chart.values }
+                nextValues[dimension.id] = 0
+              } else if (value > dimension.max) {
+                nextValues ??= { ...chart.values }
+                nextValues[dimension.id] = dimension.max
+              }
+            }
+            if (!nextValues) return null
+            return { ...chart, values: nextValues, updatedAt: at }
+          })
+        ) {
           fixed += 1
         }
       }
@@ -336,8 +406,7 @@ export function repairProject(project: Project, safeOnly = true): RepairResult {
   }
 
   if (fixed > 0) {
-    next.revision = project.revision + 1
-    next.updatedAt = at
+    next = { ...next, revision: project.revision + 1, updatedAt: at }
   }
 
   const after = inspectProject(next)

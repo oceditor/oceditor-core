@@ -55,53 +55,68 @@ export function applyBatch(
     return { project: { ...current, updatedAt: at }, changed }
   }
 
-  const next = structuredClone(project) as Project
-  const list = collectionEntities(next, kind)
-  let changed = 0
+  const collection = ENTITY_KIND_TO_COLLECTION[kind]
+  const sourceList = collectionEntities(project, kind)
 
   if (op.type === 'purge') {
-    const kept = list.filter((entity) => !idSet.has(entity.id))
-    changed = list.length - kept.length
+    const kept = sourceList.filter((entity) => !idSet.has(entity.id))
+    const changed = sourceList.length - kept.length
     if (changed === 0) return { project, changed: 0 }
-    list.length = 0
-    list.push(...kept)
+    let entities: Project['entities'] = { ...project.entities, [collection]: kept as never }
     if (kind === 'character' || kind === 'worldEntry') {
-      next.entities.relations = next.entities.relations.filter(
-        (relation) =>
-          !(
-            (relation.from.kind === kind && idSet.has(relation.from.id)) ||
-            (relation.to.kind === kind && idSet.has(relation.to.id))
-          )
-      )
-    }
-  } else {
-    for (const entity of list) {
-      if (!idSet.has(entity.id)) continue
-      if (op.type === 'setStatus') {
-        if (!('status' in entity)) continue
-        entity.status = op.status
-        changed += 1
-      } else if (op.type === 'addTags' || op.type === 'removeTags') {
-        if (!Array.isArray(entity.tags)) continue
-        if (op.type === 'addTags') {
-          const merged = new Set([...entity.tags, ...op.tags.filter(Boolean)])
-          entity.tags = Array.from(merged)
-        } else {
-          const removing = new Set(op.tags)
-          entity.tags = entity.tags.filter((tag) => !removing.has(tag))
-        }
-        changed += 1
-      } else if (op.type === 'setCategory') {
-        if (kind !== 'worldEntry') continue
-        entity.categoryId = op.categoryId
-        changed += 1
+      entities = {
+        ...entities,
+        relations: entities.relations.filter(
+          (relation) =>
+            !(
+              (relation.from.kind === kind && idSet.has(relation.from.id)) ||
+              (relation.to.kind === kind && idSet.has(relation.to.id))
+            )
+        )
       }
+    }
+    const next: Project = {
+      ...project,
+      entities,
+      revision: project.revision + 1,
+      updatedAt: at
+    }
+    return { project: next, changed }
+  }
+
+  const nextList = sourceList.slice()
+  let changed = 0
+  for (let index = 0; index < nextList.length; index += 1) {
+    const entity = nextList[index]!
+    if (!idSet.has(entity.id)) continue
+    if (op.type === 'setStatus') {
+      if (!('status' in entity)) continue
+      nextList[index] = { ...entity, status: op.status }
+      changed += 1
+    } else if (op.type === 'addTags' || op.type === 'removeTags') {
+      if (!Array.isArray(entity.tags)) continue
+      if (op.type === 'addTags') {
+        const merged = new Set([...entity.tags, ...op.tags.filter(Boolean)])
+        nextList[index] = { ...entity, tags: Array.from(merged) }
+      } else {
+        const removing = new Set(op.tags)
+        nextList[index] = { ...entity, tags: entity.tags.filter((tag) => !removing.has(tag)) }
+      }
+      changed += 1
+    } else if (op.type === 'setCategory') {
+      if (kind !== 'worldEntry') continue
+      nextList[index] = { ...entity, categoryId: op.categoryId }
+      changed += 1
     }
   }
 
   if (changed === 0) return { project, changed: 0 }
-  next.revision = project.revision + 1
-  next.updatedAt = at
+  const next: Project = {
+    ...project,
+    entities: { ...project.entities, [collection]: nextList as never },
+    revision: project.revision + 1,
+    updatedAt: at
+  }
   return { project: next, changed }
 }
 

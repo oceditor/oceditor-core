@@ -113,67 +113,99 @@ export function cascadeSoftDelete(
   id: string,
   at: string = nowIso()
 ): Project {
-  const next = structuredClone(project)
   const collection = ENTITY_KIND_TO_COLLECTION[kind]
-  const list = next.entities[collection] as Array<{ id: string; deletedAt?: string }>
-  const index = list.findIndex((item) => item.id === id)
+  const sourceList = project.entities[collection] as Array<{ id: string; deletedAt?: string }>
+  const index = sourceList.findIndex((item) => item.id === id)
   if (index < 0) return project
-  list[index] = markDeleted(list[index]!, at)
+  const list = sourceList.slice()
+  list[index] = markDeleted(sourceList[index]!, at)
+  const entities: Project['entities'] = { ...project.entities, [collection]: list as never }
 
   if (kind === 'character' || kind === 'worldEntry') {
-    for (const relation of next.entities.relations) {
-      if (
+    let changed = false
+    const relations = entities.relations.map((relation) => {
+      const hit =
         (relation.from.kind === kind && relation.from.id === id) ||
         (relation.to.kind === kind && relation.to.id === id)
-      ) {
-        if (!relation.deletedAt) relation.deletedAt = at
-      }
-    }
+      if (!hit || relation.deletedAt) return relation
+      changed = true
+      return { ...relation, deletedAt: at }
+    })
+    if (changed) entities.relations = relations
   }
 
   if (kind === 'worldEntry') {
-    for (const entry of next.entities.worldEntries) {
-      if (entry.parentId === id) delete entry.parentId
-    }
+    let changed = false
+    const entries = entities.worldEntries.map((entry) => {
+      if (entry.parentId !== id) return entry
+      changed = true
+      const copy = { ...entry }
+      delete copy.parentId
+      return copy
+    })
+    if (changed) entities.worldEntries = entries
   }
 
   if (kind === 'document') {
-    for (const doc of next.entities.documents) {
-      if (doc.parentId === id) delete doc.parentId
-    }
+    let changed = false
+    const docs = entities.documents.map((doc) => {
+      if (doc.parentId !== id) return doc
+      changed = true
+      const copy = { ...doc }
+      delete copy.parentId
+      return copy
+    })
+    if (changed) entities.documents = docs
   }
 
-  next.revision = project.revision + 1
-  next.updatedAt = at
-  return next
+  return {
+    ...project,
+    entities,
+    revision: project.revision + 1,
+    updatedAt: at
+  }
 }
 
 /** 恢复软删除实体，并恢复两端都已存活的关联关系。 */
 export function cascadeRestore(project: Project, kind: EntityKind, id: string): Project {
-  const next = structuredClone(project)
   const collection = ENTITY_KIND_TO_COLLECTION[kind]
-  const list = next.entities[collection] as Array<{ id: string; deletedAt?: string }>
-  const index = list.findIndex((item) => item.id === id)
+  const sourceList = project.entities[collection] as Array<{ id: string; deletedAt?: string }>
+  const index = sourceList.findIndex((item) => item.id === id)
   if (index < 0) return project
-  list[index] = restoreDeleted(list[index]!)
+  const list = sourceList.slice()
+  list[index] = restoreDeleted(sourceList[index]!)
+  const entities: Project['entities'] = { ...project.entities, [collection]: list as never }
 
   if (kind === 'character' || kind === 'worldEntry') {
-    const isLive = (refKind: EntityKind, refId: string) => {
-      const refCollection = ENTITY_KIND_TO_COLLECTION[refKind]
-      const target = (next.entities[refCollection] as Array<{ id: string; deletedAt?: string }>).find(
-        (item) => item.id === refId
-      )
-      return Boolean(target) && !isDeleted(target)
-    }
-    for (const relation of next.entities.relations) {
-      if (!relation.deletedAt) continue
-      if (isLive(relation.from.kind, relation.from.id) && isLive(relation.to.kind, relation.to.id)) {
-        delete relation.deletedAt
+    const liveIds = new Map<EntityKind, Set<string>>()
+    const isLive = (refKind: EntityKind, refId: string): boolean => {
+      let set = liveIds.get(refKind)
+      if (!set) {
+        const refCollection = ENTITY_KIND_TO_COLLECTION[refKind]
+        const refList = (entities[refCollection] ?? []) as Array<{ id: string; deletedAt?: string }>
+        set = new Set(refList.filter((item) => !isDeleted(item)).map((item) => item.id))
+        liveIds.set(refKind, set)
       }
+      return set.has(refId)
     }
+    let changed = false
+    const relations = entities.relations.map((relation) => {
+      if (!relation.deletedAt) return relation
+      if (isLive(relation.from.kind, relation.from.id) && isLive(relation.to.kind, relation.to.id)) {
+        changed = true
+        const copy = { ...relation }
+        delete copy.deletedAt
+        return copy
+      }
+      return relation
+    })
+    if (changed) entities.relations = relations
   }
 
-  next.revision = project.revision + 1
-  next.updatedAt = nowIso()
-  return next
+  return {
+    ...project,
+    entities,
+    revision: project.revision + 1,
+    updatedAt: nowIso()
+  }
 }
