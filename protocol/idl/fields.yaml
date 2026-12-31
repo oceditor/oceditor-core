@@ -366,3 +366,10 @@ fields:
   level: 354
   afterSeq: 355
   beforeSeq: 356
+  # --- 导出图片策略 (357-362) ---
+  exportImage: 357
+  allowExport: 358
+  forceWatermark: 359
+  watermark: 360
+  watermarkText: 361
+  watermarkOpacity: 362

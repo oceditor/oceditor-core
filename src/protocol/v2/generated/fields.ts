@@ -337,7 +337,13 @@ export const FIELD_IDS: Record<string, number> = {
   "at": 353,
   "level": 354,
   "afterSeq": 355,
-  "beforeSeq": 356
+  "beforeSeq": 356,
+  "exportImage": 357,
+  "allowExport": 358,
+  "forceWatermark": 359,
+  "watermark": 360,
+  "watermarkText": 361,
+  "watermarkOpacity": 362
 }
 export const FIELD_NAMES: Record<number, string> = {
   1: "id",
@@ -672,5 +678,11 @@ export const FIELD_NAMES: Record<number, string> = {
   353: "at",
   354: "level",
   355: "afterSeq",
-  356: "beforeSeq"
+  356: "beforeSeq",
+  357: "exportImage",
+  358: "allowExport",
+  359: "forceWatermark",
+  360: "watermark",
+  361: "watermarkText",
+  362: "watermarkOpacity"
 }
